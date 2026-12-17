@@ -21,6 +21,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/build.yml
     with:
       matrix: '{"include":[{"platform":"apple","os":"macos-15","arch":"universal"}]}'
+  iphone:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build.yml
+    with:
+      matrix: '{"include":[{"platform":"apple","os":"macos-15-intel","arch":"ios-arm64"}]}'

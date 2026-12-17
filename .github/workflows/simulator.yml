@@ -40,7 +40,7 @@ jobs:
           pnpm --dir clients/web install --frozen-lockfile
           mkdir -p test
           CARGO_PROFILE_DEV_DEBUG=0 PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
-      - name: Verify first launch, discovery and cached refresh
+      - name: Verify first launch, tab contents, domain, site grid and cached refresh
         run: |
           set -euo pipefail
           app=com.hentaipark.hentaiPark
@@ -52,8 +52,11 @@ jobs:
             name=$1
             shift
             xcrun simctl launch --terminate-running-process "$DEVICE" "$app" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@"
-            for n in {1..45}; do
-              if [[ -f "$data/Documents/$name" ]] && [[ "$name" = first-run || -f "$data/Documents/visible" ]]; then
+            marker=$name
+            if [[ $name = fresh ]]; then marker=visible; fi
+            if [[ $name = refreshed ]]; then marker=large-visible; fi
+            for n in {1..60}; do
+              if [[ -s "$data/Documents/$name" && -s "$data/Documents/$marker" ]]; then
                 break
               fi
               sleep 1
@@ -61,20 +64,20 @@ jobs:
             sleep 2
             xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png" || return 1
             echo "Screen $name captured"
-            for marker in first-run visible fresh refreshed; do
-              if [[ -s "$data/Documents/$marker" ]]; then echo "Found $marker"; fi
-            done
-            test -s "$data/Documents/$name" || return 1
-            [[ "$name" = first-run || -s "$data/Documents/visible" ]]
+            test -s "$data/Documents/$name" && test -s "$data/Documents/$marker" || return 1
+            echo "Verified $name ($marker)"
           }
           result=0
           capture first-run || result=1
           find "$data/Documents" -name 'failure-*' -print
           xcrun simctl ui "$DEVICE" appearance dark
           capture fresh -SampleDiscovery || result=1
+          for screen in site domain favorites downloads profile; do
+            capture "$screen" -SampleDiscovery "-$screen" || result=1
+          done
           xcrun simctl ui "$DEVICE" appearance light
           xcrun simctl ui "$DEVICE" content_size accessibility-large
-          capture refreshed -SampleDiscovery || result=1
+          capture refreshed -SampleDiscovery -large || result=1
           exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()

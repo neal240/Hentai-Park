@@ -66,10 +66,13 @@ def build(stage, simulator=False):
     headers = stage / 'headers'
     headers.mkdir()
     framework_inputs = []
+    device_only = os.getenv('PARK_IOS_DEVICE_ONLY') == '1' and not simulator
     arch = os.uname().machine
     target = 'x86_64-apple-ios' if arch == 'x86_64' else 'aarch64-apple-ios-sim'
     slices = {'iphonesimulator': (target,)} if simulator else SLICES
     for sdk, targets in slices.items():
+        if device_only and sdk != 'iphoneos':
+            continue
         sysroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
         libraries = []
         for target in targets:
@@ -114,7 +117,7 @@ def build(stage, simulator=False):
     identity = dict(line.split(' = ', 1) for line in apple_identity().splitlines())
     for platform, sdk, product_directory in (('macOS', 'macosx', 'Debug'), ('iOS', 'iphoneos', 'Debug-iphoneos'),
                                              ('iOS Simulator', 'iphonesimulator', 'Debug-iphonesimulator')):
-        if simulator and sdk != 'iphonesimulator':
+        if (simulator and sdk != 'iphonesimulator') or (device_only and sdk != 'iphoneos'):
             continue
         derived = stage / ('derived-' + platform.replace(' ', '-'))
         run('xcodebuild', '-project', package / 'Park.xcodeproj', '-scheme', 'HentaiPark',

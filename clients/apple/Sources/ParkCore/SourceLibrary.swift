@@ -1250,7 +1250,7 @@ extension InstalledSite {
     return try rows.enumerated().map { index, row in
       try InstalledSite(["key": "fixture-\(index)", "name": row.2, "category": row.0, "type": row.1,
                          "color": index % 2 == 0 ? "#408080" : "#BF6743",
-                         "detail": true, "entryFeed": ["key": "sample"]])
+                         "detail": true, "search": true, "entryFeed": ["key": "sample"]])
     }
   }
 }
