@@ -739,8 +739,11 @@ private enum LibraryDestination {
                 }
             }
         } else if model.failed {
-            Text(access.tr("加载失败"))
-            Button(access.tr("重试")) { retry += 1 }
+            // A tab must emit exactly one view, including when loading fails.
+            VStack(spacing: ParkGap.m) {
+                Text(access.tr("加载失败"))
+                Button(access.tr("重试")) { retry += 1 }
+            }
         } else if index == 0, let rows = model.works {
             discovery(rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) })
         } else if let rows = model.works {
