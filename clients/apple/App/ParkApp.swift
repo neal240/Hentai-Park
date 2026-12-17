@@ -655,21 +655,45 @@ private enum LibraryDestination {
     }
 
     private func resumeCard(_ work: LibraryWork) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let chapter = work.historyChapter,
-               ["comic","novel","video","voice","bundle"].contains(work.media), work.contentDomain != "live" {
-                Button(work.title) { open(work, chapter) }
-            } else if work.downloaded, !work.invalidDownload, !work.chapters.isEmpty,
-                      ["comic","video","novel","bundle"].contains(work.media) {
-                chapterDisclosure(work, session: nil)
-            } else { Button(work.title) { showDetails(work) } }
+        let width: CGFloat = textSize.isAccessibilityCategory ? 270 : 212
+        let resume = work.historyChapter != nil && ["comic","novel","video","voice","bundle"].contains(work.media)
+            && work.contentDomain != "live"
+        let chooseChapter = !resume && work.downloaded && !work.invalidDownload && !work.chapters.isEmpty
+            && ["comic","video","novel","bundle"].contains(work.media)
+        let expanded = expandedDownloads.contains(work.libraryID)
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if resume, let chapter = work.historyChapter { open(work, chapter) }
+                else if chooseChapter {
+                    if expanded { expandedDownloads.remove(work.libraryID) } else { expandedDownloads.insert(work.libraryID) }
+                } else { showDetails(work) }
+            } label: {
+                HStack(spacing: 10) {
+                    if let session = model.session {
+                        DownloadArtwork(session: session, work: work,
+                                        allowRemote: access.privacy?.savingMode.showsHomeFeeds == true)
+                            .frame(width: 48, height: 68)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(work.title).font(.subheadline.weight(.medium))
+                            .lineLimit(textSize.isAccessibilityCategory ? 3 : 2)
+                        Label(access.tr(chooseChapter ? "下载的章节" : resume ? "继续看" : "作品详情"),
+                              systemImage: chooseChapter ? (expanded ? "chevron.up" : "chevron.down") : resume ? "play.fill" : "chevron.forward")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }.accessibilityLabel(Text(work.title))
+            if chooseChapter && expanded {
+                ForEach(work.chapters, id: \.id) { chapter in
+                    Button(chapter.title) { open(work, chapter.id) }.font(.subheadline)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .font(.subheadline)
         .multilineTextAlignment(.leading)
-        .frame(width: textSize.isAccessibilityCategory ? 220 : 152, alignment: .leading)
-        .padding(ParkGap.m)
-        .background(ParkPalette.card(scheme), in: RoundedRectangle(cornerRadius: ParkRadii.small))
+        .frame(width: width, alignment: .leading)
+        .padding(10)
+        .parkSurfaceCard()
         .accessibilityElement(children: .contain)
         .modifier(HistoryRowMenu(enabled: true, work: work, session: model.session,
                                   offersInteractions: interactionSources.contains(work.source),
@@ -881,8 +905,8 @@ private enum LibraryDestination {
             let damaged = index == 2 && (downloadSelection.status == nil || downloadSelection.status == 4)
                 ? rows.filter(\.invalidDownload) : []
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    if index == 1 {
+                if index == 1 {
+                    HStack(spacing: 12) {
                         VStack(spacing: 4) {
                             Text(access.tr("收藏")).font(.title2.bold())
                             Capsule().fill(Color(parkRGB: 0xD97757)).frame(width: 24, height: 3)
@@ -902,49 +926,38 @@ private enum LibraryDestination {
                         } label: {
                             Image(systemName: "ellipsis")
                         }.buttonStyle(ParkGlassPillButtonStyle())
-                    } else {
-                        Text(access.tr("下载")).font(.title2.bold())
-                        Spacer()
-                        if let session = model.session {
-                            Button {
-                                guard !savingDownloadMode else { return }
-                                let next = downloadMode == "grid" ? "list" : "grid"
-                                savingDownloadMode = true
-                                Task {
-                                    defer { savingDownloadMode = false }
-                                    do { try await session.setDownloadDisplayMode(next); downloadMode = next; downloadModeError = false }
-                                    catch { downloadModeError = true }
-                                }
-                            } label: {
-                                Image(systemName: downloadMode == "grid" ? "list.bullet" : "square.grid.2x2")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                } else if let session = model.session {
+                    DownloadControls(selection: downloadSelection, works: filtered, allWorks: rows,
+                                     untypedSources: Set(rows.filter { $0.downloaded && !$0.invalidDownload && $0.itemKind == nil }.map(\.source)),
+                                     session: session, tr: access.tr, showExports: { showingComicExports = true },
+                                     manageCategories: { destination = .categories }, recordings: { destination = .recordings }) {
+                        Button {
+                            guard !savingDownloadMode else { return }
+                            let next = downloadMode == "grid" ? "list" : "grid"
+                            savingDownloadMode = true
+                            Task {
+                                defer { savingDownloadMode = false }
+                                do { try await session.setDownloadDisplayMode(next); downloadMode = next; downloadModeError = false }
+                                catch { downloadModeError = true }
                             }
-                            .buttonStyle(ParkGlassPillButtonStyle())
-                            .disabled(savingDownloadMode)
-                            .task(id: retry) {
-                                do { let mode = try await session.downloadDisplayMode(); try Task.checkCancellation(); if !savingDownloadMode { downloadMode = mode; downloadModeError = false } }
-                                catch is CancellationError { } catch { downloadModeError = true }
-                            }
-                        }
-                        Menu {
-                            Button { destination = .recordings } label: { Label(access.tr("录制分卷"), systemImage: "record.circle") }
-                            Button { showingComicExports = true } label: { Label(access.tr("导出任务"), systemImage: "square.and.arrow.up") }
-                            Button { destination = .categories } label: { Label(access.tr("管理分类"), systemImage: "folder") }
                         } label: {
-                            Image(systemName: "ellipsis")
-                        }.buttonStyle(ParkGlassPillButtonStyle())
+                            Label(access.tr(downloadMode == "grid" ? "列表" : "网格"), systemImage: downloadMode == "grid" ? "list.bullet" : "square.grid.2x2").labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(ParkCircleGlassButtonStyle())
+                        .disabled(savingDownloadMode)
+                        .task(id: retry) {
+                            do { let mode = try await session.downloadDisplayMode(); try Task.checkCancellation(); if !savingDownloadMode { downloadMode = mode; downloadModeError = false } }
+                            catch is CancellationError { } catch { downloadModeError = true }
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-
                 List {
                     if index == 2, let session = model.session {
                         if downloadModeError { Button(access.tr("重试")) { retry += 1 } }
-                        DownloadControls(selection: downloadSelection, works: filtered, allWorks: rows,
-                                         untypedSources: Set(rows.filter { $0.downloaded && !$0.invalidDownload && $0.itemKind == nil }.map(\.source)),
-                                         session: session, tr: access.tr, showExports: { showingComicExports = true },
-                                         manageCategories: { destination = .categories })
                         ForEach(damaged, id: \.libraryID) { work in
                             InvalidDownloadRow(work: work, session: session, tr: access.tr)
                         }
@@ -1022,9 +1035,16 @@ private enum LibraryDestination {
                     }.buttonStyle(.borderless).disabled(coverAction == .unavailable)
                         .accessibilityLabel(Text(access.tr(grid ? "继续阅读" : "作品详情") + " " + work.title))
                         .accessibilityIdentifier("download-cover:" + work.source + ":" + work.workId)
-                    let title = Button(work.title) {
-                        followDownloadAction(titleAction, work: work)
-                    }.buttonStyle(.borderless).disabled(titleAction == .unavailable)
+                    let name = Text(work.title).font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.leading).lineLimit(textSize.isAccessibilityCategory ? nil : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    let title = Group {
+                        if titleAction == .unavailable { name }
+                        else {
+                            Button { followDownloadAction(titleAction, work: work) } label: { name.contentShape(Rectangle()) }
+                                .buttonStyle(.plain).accessibilityLabel(Text(work.title))
+                        }
+                    }
                     if grid { cover; title } else { HStack(alignment: .center, spacing: 10) { cover; title } }
                     if !work.chapters.isEmpty { chapterDisclosure(work, session: session) }
                     downloadActions(work, session: session)
@@ -1044,27 +1064,30 @@ private enum LibraryDestination {
         }
     }
 
-    @ViewBuilder private func chapterDisclosure(_ work: LibraryWork, session: ProgressSession?) -> some View {
+    @ViewBuilder private func chapterDisclosure(_ work: LibraryWork, session: ProgressSession) -> some View {
         let expanded = expandedDownloads.contains(work.libraryID)
         Button {
             if expanded { expandedDownloads.remove(work.libraryID) } else { expandedDownloads.insert(work.libraryID) }
         } label: {
             HStack {
-                Text(session == nil ? work.title : access.tr("下载的章节"))
+                Text(access.tr("下载的章节"))
                 Spacer()
                 Image(systemName: expanded ? "chevron.down" : "chevron.forward").accessibilityHidden(true)
             }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityHint(Text(access.tr(expanded ? "收起" : "展开")))
         if expanded {
             ForEach(work.chapters, id: \.id) { chapter in Button(chapter.title) { open(work, chapter.id) }.buttonStyle(.borderless) }
-            if work.media == "comic", let session { ComicExportActions(jobs: downloads.exports, work: work, session: session, tr: access.tr) }
+            if work.media == "comic" { ComicExportActions(jobs: downloads.exports, work: work, session: session, tr: access.tr) }
         }
     }
 
     @ViewBuilder private func downloadActions(_ work: LibraryWork, session: ProgressSession) -> some View {
         if work.downloaded, !work.invalidDownload {
-            DownloadRemovalMenu(work: work, session: session, tr: access.tr)
-            if work.pendingDeletion == nil { DownloadCategoryButton(work: work, session: session, tr: access.tr) }
+            HStack(spacing: 12) {
+                if work.pendingDeletion == nil { DownloadCategoryButton(work: work, session: session, tr: access.tr) }
+                Spacer(minLength: 0)
+                DownloadRemovalMenu(work: work, session: session, tr: access.tr)
+            }.font(.subheadline)
         }
         if let state = work.downloadStatus, state != 3, !work.invalidDownload, work.pendingDeletion == nil {
             let resume = state == 2 || state == 4
