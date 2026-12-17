@@ -66,7 +66,7 @@ def build(stage, simulator=False):
     headers = stage / 'headers'
     headers.mkdir()
     framework_inputs = []
-    arch = platform.machine()
+    arch = os.uname().machine
     target = 'x86_64-apple-ios' if arch == 'x86_64' else 'aarch64-apple-ios-sim'
     slices = {'iphonesimulator': (target,)} if simulator else SLICES
     for sdk, targets in slices.items():
