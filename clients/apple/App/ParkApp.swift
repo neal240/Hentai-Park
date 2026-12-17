@@ -2081,7 +2081,7 @@ let appleCategoryOptions: [AppleCategoryOption] = [
     @State private var cursor: String?
     @State private var pageNumber = 1
     @State private var appendRevision = 0
-    @State private var loadedRevision: Int?
+    @State private var loadedScope: String?
     @State private var seenIDs = Set<String>()
     @State private var emptyPages = 0
     @State private var paused = false
@@ -2130,6 +2130,9 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                     }
                 }
             }
+            if !loading && !failed && works.isEmpty && !hasNext {
+                Text(tr("暂无内容")).font(.subheadline).foregroundStyle(.secondary)
+            }
             if failed {
                 Text(tr("加载失败"))
                 Button(tr("重试")) {
@@ -2138,9 +2141,10 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                     retry += 1
                 }
             }
-        }.task(id: "\(revision)/\(retry)/\(appendRevision)") {
-            let append = appendRevision > 0 && loadedRevision == revision
+        }.task(id: "\(revision)/\(retry)/\(appendRevision)/\(incognito)/\(locale)/\(site.entryFeed?.key ?? "")") {
             let identity = "\(site.key)|\(site.entryFeed?.key ?? "")|\(locale)"
+            let scope = "\(identity)|\(incognito)|\(revision)"
+            let append = appendRevision > 0 && loadedScope == scope
             if incognito { HomePreviewCache.clear(site: site.key) }
             if append {
                 guard hasNext, !loadingMore else { return }
@@ -2148,14 +2152,11 @@ let appleCategoryOptions: [AppleCategoryOption] = [
             } else {
                 failed = false
                 loading = true
-                if !incognito, let cached = HomePreviewCache.load(site: site.key, identity: identity) {
-                    works = cached
-                    seenIDs = Set(cached.map(\.id))
-                } else {
-                    works = []
-                    seenIDs.removeAll()
-                }
-                loadedRevision = revision
+                loadingMore = false
+                // Cached rows are placeholders, not a previous page of the new response.
+                works = incognito ? [] : (HomePreviewCache.load(site: site.key, identity: identity) ?? [])
+                seenIDs.removeAll()
+                loadedScope = scope
                 pageNumber = 1
                 cursor = nil
                 hasNext = false
@@ -2188,9 +2189,8 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                     works.append(contentsOf: incoming)
                     pageNumber += 1
                 } else {
-                    seenIDs.removeAll()
-                    seenIDs.formUnion(incoming.map(\.id))
-                    if !incoming.isEmpty { works = incoming }
+                    works = incoming
+                    if works.isEmpty && !incognito { HomePreviewCache.clear(site: site.key) }
                     pageNumber = 1
                 }
                 if let nextCursor = page.cursor, cursorHistory.contains(nextCursor) {
@@ -2227,6 +2227,7 @@ private struct HomePreviewCacheEntry: Codable {
     let id: String
     let title: String
     let cover: String?
+    let coverBlurred: Bool
     let coverAspect: Double?
     let mediaKind: String?
     let badge: String?
@@ -2257,6 +2258,7 @@ private enum HomePreviewCache {
         return record.items.prefix(40).compactMap { entry in
             var object: [String: Any] = ["id": entry.id, "title": entry.title]
             if let cover = entry.cover { object["cover"] = cover }
+            object["coverBlurred"] = entry.coverBlurred
             if let aspect = entry.coverAspect { object["coverAspect"] = aspect }
             if let media = entry.mediaKind { object["mediaKind"] = media }
             if let badge = entry.badge { object["badge"] = badge }
@@ -2272,7 +2274,7 @@ private enum HomePreviewCache {
     static func save(works: [SiteWork], site: String, identity: String) {
         let items = works.prefix(40).map {
             HomePreviewCacheEntry(id: $0.id, title: $0.title, cover: $0.cover,
-                coverAspect: $0.coverAspect, mediaKind: $0.mediaKind, badge: $0.badge,
+                coverBlurred: $0.coverBlurred == true, coverAspect: $0.coverAspect, mediaKind: $0.mediaKind, badge: $0.badge,
                 badgeColor: $0.badgeColor, uploaded: $0.uploaded)
         }
         guard let data = try? JSONEncoder().encode(HomePreviewCacheRecord(savedAt: Date(), identity: identity, items: items)) else { return }
