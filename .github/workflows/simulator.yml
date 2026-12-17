@@ -11,6 +11,8 @@ jobs:
   simulator:
     runs-on: macos-15-intel
     timeout-minutes: 65
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +30,7 @@ jobs:
                      for d in rows if d['name'].startswith('iPhone') and d['isAvailable']]
           if not choices:
               raise RuntimeError('No iOS runtime')
-          runtime, name, device = max(choices, key=lambda v: (v[0][0] == 18,v[0],v[1] in ['iPhone 17', 'iPhone 16'],v[1]))
+          runtime, name, device = max(choices, key=lambda v: (v[0][0] == 26,v[0],v[1] in ['iPhone 17', 'iPhone 16'],v[1]))
           print(runtime, name)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               print('DEVICE=' + device, file=env)

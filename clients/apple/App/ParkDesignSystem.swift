@@ -1211,7 +1211,7 @@ struct ParkGlassBackground: ViewModifier {
     var cornerRadius: CGFloat = ParkRadii.medium
 
     func body(content: Content) -> some View {
-        #if os(iOS)
+        #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -1315,7 +1315,7 @@ struct ParkGlassPillButtonStyle: ButtonStyle {
             .foregroundColor(ParkPalette.onSurface(scheme))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-        #if os(iOS)
+        #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
             base
                 .glassEffect(.regular.interactive(), in: Capsule())
@@ -1437,7 +1437,7 @@ struct ParkCircleGlassButtonStyle: ButtonStyle {
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(ParkPalette.onSurface(scheme))
             .frame(width: size, height: size)
-        #if os(iOS)
+        #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
             base
                 .glassEffect(.regular.interactive(), in: Circle())
