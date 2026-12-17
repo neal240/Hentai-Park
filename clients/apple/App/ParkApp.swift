@@ -50,11 +50,20 @@ struct ParkApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if targetEnvironment(simulator)
+            if PreviewSmoke.enabled {
+                LibraryWindow(access: access, group: .constant(0), destination: .constant(nil))
+                    .environmentObject(downloads).environmentObject(downloads.recordings)
+            } else {
+                ProtectedWindow(access: access).environmentObject(downloads).environmentObject(downloads.recordings)
+            }
+            #else
             ProtectedWindow(access: access).environmentObject(downloads).environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
                 .accentColor(access.privacy?.seedColor.map { Color(parkRGB: $0) })
             #if os(macOS)
                 .environmentObject(desktop)
+            #endif
             #endif
         }
             .onChange(of: phase) { downloads.transition($0) }
@@ -298,6 +307,9 @@ struct ParkApp: App {
             if let settings = access.privacy {
                 if settings.adultConfirmed != true {
                     AppleOnboardingPanel(access: access, confirmingAge: true)
+                        #if targetEnvironment(simulator)
+                        .onAppear { PreviewSmoke.mark("first-run") }
+                        #endif
                 } else if access.locked {
                     VStack {
                         Text(access.tr("HentaiPark 已锁定"))
@@ -2027,7 +2039,13 @@ let appleCategoryOptions: [AppleCategoryOption] = [
         }.task(id: attempt) {
             do {
                 let settings = try await session.privacySettings()
+                #if targetEnvironment(simulator)
+                let values: [InstalledSite]
+                if PreviewSmoke.enabled { values = try InstalledSite.sampleShelves() }
+                else { values = try await session.installedSites(library) }
+                #else
                 let values = try await session.installedSites(library)
+                #endif
                 try Task.checkCancellation()
                 dimension = settings.homeDimension ?? "all"
                 media = settings.homeMedia ?? "all"
@@ -2116,6 +2134,11 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                                 }
                             }.frame(width: width, alignment: .leading)
                         }.buttonStyle(.plain).disabled(!site.detail)
+                        #if targetEnvironment(simulator)
+                        .onAppear {
+                            if PreviewSmoke.enabled && work.id == "demo-0" { PreviewSmoke.mark("visible") }
+                        }
+                        #endif
                     }
                     // Keep the continuation trigger at the end of the horizontal
                     // shelf.  An onAppear outside this scroll view fires while the
@@ -2172,7 +2195,10 @@ let appleCategoryOptions: [AppleCategoryOption] = [
             }
             do {
                 func fetch(_ ticket: ManualRead?) async throws -> SiteWorkPage {
-                    try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
+                    #if targetEnvironment(simulator)
+                    if PreviewSmoke.enabled { return try PreviewSmoke.page() }
+                    #endif
+                    return try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
                 }
                 // Automatic previews should not open verification sheets while scrolling.
                 let page: SiteWorkPage
@@ -2183,6 +2209,9 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                     page = try await fetch(nil)
                 }
                 try Task.checkCancellation()
+                #if targetEnvironment(simulator)
+                let hadSnapshot = !works.isEmpty
+                #endif
                 let incoming = (page.items + page.sections.flatMap(\.items))
                     .filter { seenIDs.insert($0.id).inserted }
                 if append {
@@ -2190,6 +2219,11 @@ let appleCategoryOptions: [AppleCategoryOption] = [
                     pageNumber += 1
                 } else {
                     works = incoming
+                    #if targetEnvironment(simulator)
+                    if PreviewSmoke.enabled && works.count == 5 {
+                        PreviewSmoke.mark(hadSnapshot ? "refreshed" : "fresh")
+                    }
+                    #endif
                     if works.isEmpty && !incognito { HomePreviewCache.clear(site: site.key) }
                     pageNumber = 1
                 }
@@ -3160,3 +3194,24 @@ private struct AppleSettingsForm<Content: View>: View {
         .environment(\.layoutDirection, access.locale == "ar" ? .rightToLeft : .leftToRight)
     }
 }
+
+#if targetEnvironment(simulator)
+private enum PreviewSmoke {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-SampleDiscovery")
+
+    static func mark(_ name: String) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? Data("ok".utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
+    }
+
+    static func page() throws -> SiteWorkPage {
+        let names = ["山间小径", "城市与海", "清晨的湖面", "秋日手记", "星空"]
+        let rows: [SiteWork] = try names.enumerated().map { index, title in
+            let item: [String: Any] = ["id": "demo-\(index)", "title": title, "authors": ["工作室"],
+                                       "pages": 16 + index, "uploaded": "2026-12-01"]
+            return try JSONDecoder().decode(SiteWork.self, from: JSONSerialization.data(withJSONObject: item))
+        }
+        return SiteWorkPage(items: rows + [rows[0]], hasNext: false, cursor: nil, receivedCount: 6)
+    }
+}
+#endif

@@ -1,0 +1,78 @@
+name: iPhone Simulator smoke test
+on:
+  push:
+    branches: [test/ios-simulator]
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-smoke
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: clients/web/.nvmrc
+      - name: Select an available simulated iPhone
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          python3 - <<'PY'
+          import subprocess, json, os, re
+          devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','-j']))['devices']
+          choices = [(tuple(map(int,re.findall(r'\d+',runtime))), d['name'], d['udid'])
+                     for runtime, rows in devices.items() if '.iOS-' in runtime
+                     for d in rows if d['name'].startswith('iPhone') and d['isAvailable']]
+          if not choices:
+              raise RuntimeError('No iOS runtime')
+          runtime, name, device = max(choices, key=lambda v: (v[0],v[1] in ['iPhone 17', 'iPhone 16'],v[1]))
+          print(runtime, name)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('DEVICE=' + device, file=env)
+          PY
+      - name: Build the simulator app
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          npm install --global pnpm@10.33.2
+          pnpm --dir clients/web install --frozen-lockfile
+          mkdir -p test
+          PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
+      - name: Verify first launch, discovery and cached refresh
+        run: |
+          set -euo pipefail
+          app=com.hentaipark.hentaiPark
+          mkdir -p test/screens
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" test/HentaiPark.app
+          data=$(xcrun simctl get_app_container "$DEVICE" "$app" data)
+          capture() {
+            name=$1
+            shift
+            xcrun simctl launch --terminate-running-process "$DEVICE" "$app" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@"
+            for n in {1..45}; do
+              if [[ -f "$data/Documents/$name" ]] && [[ "$name" = first-run || -f "$data/Documents/visible" ]]; then
+                break
+              fi
+              sleep 1
+            done
+            sleep 2
+            xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png"
+            test -s "$data/Documents/$name"
+            [[ "$name" = first-run || -s "$data/Documents/visible" ]]
+          }
+          capture first-run
+          xcrun simctl ui "$DEVICE" appearance dark
+          capture fresh -SampleDiscovery
+          xcrun simctl ui "$DEVICE" appearance light
+          xcrun simctl ui "$DEVICE" content_size accessibility-large
+          capture refreshed -SampleDiscovery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screens
+          path: test/screens/*.png
+          retention-days: 3
+          if-no-files-found: warn
