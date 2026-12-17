@@ -60,6 +60,10 @@ jobs:
             done
             sleep 2
             xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png" || return 1
+            echo "Screen $name captured"
+            for marker in first-run visible fresh refreshed; do
+              if [[ -s "$data/Documents/$marker" ]]; then echo "Found $marker"; fi
+            done
             test -s "$data/Documents/$name" || return 1
             [[ "$name" = first-run || -s "$data/Documents/visible" ]]
           }
