@@ -74,7 +74,7 @@ jobs:
           find "$data/Documents" -name 'failure-*' -print
           xcrun simctl ui "$DEVICE" appearance dark
           capture fresh -SampleDiscovery || result=1
-          for screen in site domain favorites downloads profile; do
+          for screen in search queue recent site domain favorites downloads profile; do
             capture "$screen" -SampleDiscovery "-$screen" || result=1
           done
           xcrun simctl ui "$DEVICE" appearance light

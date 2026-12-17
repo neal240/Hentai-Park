@@ -67,6 +67,89 @@ import SwiftUI
   @State private var confirmReveal=false
   @State private var status: String?
 
+  private var searchHeader: some View {
+    HStack(spacing: 8) {
+      Button {
+        if group != nil { group = nil } else { back() }
+      } label: {
+        Label(tr("返回"), systemImage: "chevron.backward").labelStyle(.iconOnly)
+      }.buttonStyle(ParkCircleGlassButtonStyle())
+      if let group, let row = rows.first(where: { $0.id == group }) {
+        Text(row.site.name ?? row.id).font(.headline)
+      } else {
+        ParkSearchCapsule(text: $query, placeholder: tr("搜索"), accessibilityID: "aggregate-keyword") { submit() }
+          .focused($queryFocused)
+          .submitLabel(.search)
+        Button { submit() } label: {
+          Label(tr("搜索"), systemImage: "arrow.up").labelStyle(.iconOnly)
+        }.buttonStyle(ParkCircleGlassButtonStyle())
+          .accessibilityIdentifier("aggregate-submit").disabled(scope == nil)
+        if metadataOnly && (!query.isEmpty || !term.isEmpty) {
+          Button(tr("清空")) { query="";term="";group=nil;rows=[];initialConsumed=true;revision+=1 }
+            .accessibilityIdentifier("reference-clear-search")
+        }
+      }
+    }.padding(.horizontal, 16).padding(.top, 8)
+  }
+
+  private var searchTools: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        if group == nil && category == nil {
+          if !metadataOnly && !availableDomains.isEmpty {
+            Menu {
+              Picker(tr("内容分类"), selection: $selectedDomain) {
+                Text(tr("全部分类")).tag("")
+                ForEach(availableDomains,id: \.self) { value in Text(tr(appleCategoryOptions.first { $0.id == value }?.label ?? value)).tag(value) }
+              }
+              .pickerStyle(.inline)
+            } label: {
+              let label = appleCategoryOptions.first { $0.id == selectedDomain }?.label ?? selectedDomain
+              Label(tr(selectedDomain.isEmpty ? "全部分类" : label), systemImage: "square.grid.2x2")
+            }.buttonStyle(ParkGlassPillButtonStyle()).accessibilityIdentifier("aggregate-domain")
+              .onChange(of: selectedDomain) { _ in
+                scope = nil
+                active=nil;revealBlocked=false;hidePreviews=false
+                rows = []
+                term = ""
+                query = ""
+                history = []
+                revision += 1
+                reload += 1
+              }
+          }
+          Button { excluded = scope?.excluded ?? []; choosing = true } label: {
+            Label(tr("站点"), systemImage: "globe")
+          }.buttonStyle(ParkGlassPillButtonStyle()).disabled(scope == nil)
+        }
+        if !metadataOnly {
+          Menu {
+            Button(tr(revealBlocked ? "隐藏被过滤内容" : "显示被过滤内容")) {
+              if revealBlocked { setReveal(false) } else { confirmReveal = true }
+            }
+            Button(tr(hidePreviews ? "显示预览内容" : "隐藏预览内容")) { hidePreviews.toggle() }
+          } label: {
+            Label(tr("筛选"), systemImage: "line.3.horizontal.decrease")
+          }.buttonStyle(ParkGlassPillButtonStyle()).disabled(scope == nil)
+            .accessibilityIdentifier("aggregate-result-visibility")
+          if group == nil {
+            Button { queryFocused = false; translatePrompt = true } label: {
+              Label(tr("多语言搜索"), systemImage: "character.bubble").labelStyle(.iconOnly)
+            }.buttonStyle(ParkCircleGlassButtonStyle())
+              .disabled(scope == nil || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if #available(iOS 16.0, macOS 13.0, *) {
+              PasteButton(payloadType: String.self) { values in
+                guard let text = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+                query = text
+                submit()
+              }.labelStyle(.iconOnly).disabled(scope == nil)
+            }
+          }
+        }
+      }.padding(.horizontal, 16).padding(.vertical, 3)
+    }
+  }
+
   var body: some View {
     Group {
       if let direct,let library=InstalledSources.library {
@@ -83,69 +166,11 @@ import SwiftUI
           self.selected = nil
         } }
       } else {
-        VStack(alignment: .leading) {
-          HStack {
-            Button(tr("返回")) {
-              if group != nil { group = nil } else { back() }
-            }
-            if let group, let row = rows.first(where: { $0.id == group }) {
-              Text(row.site.name ?? row.id).font(.headline)
-            } else {
-              TextField(tr("搜索"), text: $query).focused($queryFocused).onSubmit { submit() }
-                .accessibilityIdentifier("aggregate-keyword")
-              Button(tr("搜索")) { submit() }.accessibilityIdentifier("aggregate-submit").disabled(scope == nil)
-              if metadataOnly && (!query.isEmpty || !term.isEmpty) {
-                Button(tr("清空")){query="";term="";group=nil;rows=[];initialConsumed=true;revision+=1}
-                  .accessibilityIdentifier("reference-clear-search")
-              }
-              if category == nil { Button(tr("站点")) { excluded = scope?.excluded ?? []; choosing = true }.disabled(scope == nil) }
-            }
-          }.padding(.horizontal)
-          if group == nil && !metadataOnly {
-            HStack {
-              if #available(iOS 16.0, macOS 13.0, *) {
-                PasteButton(payloadType: String.self) { values in
-                  guard let text = values.first?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-                  query = text
-                  submit()
-                }.disabled(scope == nil)
-              }
-              if category == nil && !availableDomains.isEmpty {
-                Picker(tr("内容分类"), selection: $selectedDomain) {
-                  Text(tr("全部分类")).tag("")
-                  ForEach(availableDomains,id: \.self) { value in Text(tr(appleCategoryOptions.first { $0.id == value }?.label ?? value)).tag(value) }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("aggregate-domain")
-                .onChange(of: selectedDomain) { _ in
-                  scope = nil
-                  active=nil;revealBlocked=false;hidePreviews=false
-                  rows = []
-                  term = ""
-                  query = ""
-                  history = []
-                  revision += 1
-                  reload += 1
-                }
-              }
-            }.padding(.horizontal)
-          }
+        VStack(alignment: .leading, spacing: 10) {
+          searchHeader
+          if !metadataOnly || (category == nil && group == nil) { searchTools }
           if historyError && !incognito {
             HStack {Text(tr("保存失败，请重试"));Button(tr("重试")){editHistory(.read)}}.padding(.horizontal)
-          }
-          if !metadataOnly,scope != nil {
-            HStack{
-            Menu(tr("筛选")){
-              Button(tr(revealBlocked ? "隐藏被过滤内容":"显示被过滤内容")){
-                if revealBlocked {setReveal(false)}else{confirmReveal=true}
-              }
-              Button(tr(hidePreviews ? "显示预览内容":"隐藏预览内容")){hidePreviews.toggle()}
-            }.accessibilityIdentifier("aggregate-result-visibility")
-            if group==nil {
-              Button(tr("多语言搜索")){queryFocused=false;translatePrompt=true}
-                .disabled(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }
-            }.padding(.horizontal)
           }
           if let status {
             Text(tr(status)).padding(.horizontal)
@@ -177,12 +202,19 @@ import SwiftUI
               Section(header: Text(tr("搜索历史"))) {
                 ForEach(history,id: \.self) { word in
                   HStack {
-                    Button(word) { query = word; submit() }
-                    Spacer()
+                    Button { query = word; submit() } label: {
+                      HStack(spacing: 10) {
+                        Image(systemName: "clock").font(.subheadline).foregroundStyle(.secondary)
+                        Text(word).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                      }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.accessibilityLabel(Text(word))
+                    #if targetEnvironment(simulator)
+                    .onAppear { if PreviewSmoke.requested("search") { PreviewSmoke.mark("search") } }
+                    #endif
                     Button(role: .destructive) { editHistory(.remove(term: word)) } label: {
-                      Image(systemName: "trash").accessibilityLabel(tr("删除") + " " + word)
+                      Image(systemName: "trash").font(.subheadline).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle()).accessibilityLabel(tr("删除") + " " + word)
                     }
-                  }.buttonStyle(.borderless)
+                  }.buttonStyle(.plain)
                 }
                 Button(tr("清空"),role: .destructive) { editHistory(.clear) }
               }
@@ -191,7 +223,12 @@ import SwiftUI
               Section(header: Text(row.site.name ?? row.site.key)) {
                 let visible=row.items.filter{!hidePreviews || !$0.onlyPreviews}
                 ForEach(visible) { item in
-                  if metadataOnly ? row.site.metadataDetail : row.site.detail { Button(item.title) { selected = (row.site, item) } }
+                  if metadataOnly ? row.site.metadataDetail : row.site.detail {
+                    Button { selected = (row.site, item) } label: {
+                      Text(item.title).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                  }
                   else { Text(item.title) }
                 }
                 if row.busy { ProgressView() }
@@ -208,8 +245,8 @@ import SwiftUI
               }
             }
             if scope != nil && !term.isEmpty && rows.isEmpty { Text(tr("暂无内容")) }
-          }
-        }
+          }.parkPageSurface()
+        }.parkPageSurface()
       }
     }.task(id:referenceKey){
       let key=referenceKey;choices=[];choicesFor=[]
@@ -271,6 +308,12 @@ import SwiftUI
             if stamp==historyEpoch && key==historyScope {historyError=true}
           }
         }
+        #if targetEnvironment(simulator)
+        if PreviewSmoke.requested("search") {
+          history = ["山间小径 · 寻找森林深处的春天与色彩，徒步与摄影的城市周末记录", "城市与海", "秋日手记"]
+          availableDomains = ["illustration", "novel"]
+        }
+        #endif
         if !initialConsumed && !initialKeyword.isEmpty && term.isEmpty { initialConsumed=true;query = initialKeyword; submit() }
         status = nil
       } catch { if !Task.isCancelled { status = "站点加载失败，请重试" } }
