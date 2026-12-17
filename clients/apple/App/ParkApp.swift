@@ -590,7 +590,7 @@ private enum LibraryDestination {
         .task(id: retry) {
             await model.refresh()
             #if targetEnvironment(simulator)
-            if PreviewSmoke.requested("search") { destination = .search }
+            if PreviewSmoke.requested("search") || PreviewSmoke.requested("catalog") { destination = .search }
             if PreviewSmoke.requested("site"), let sample = try? InstalledSite.sampleShelves().first {
                 destination = .site(sample)
             }
@@ -3605,6 +3605,28 @@ enum PreviewSmoke {
     static func mark(_ name: String) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? Data("ok".utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
+    }
+
+    // In-memory stand-in for a decoded offline comic page. No requests to real sites.
+    @MainActor static func sampleCover(_ id: String) -> CGImage? {
+        let size = CGSize(width: 96, height: 136)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let ctx = renderer.cgContext
+            let ocean = id == "sample-1"
+            ctx.setFillColor((ocean ? UIColor.systemTeal : UIColor.systemOrange).cgColor)
+            ctx.fill(CGRect(origin: .zero, size: size))
+            ctx.setFillColor(UIColor.systemYellow.cgColor)
+            ctx.fillEllipse(in: CGRect(x: 52, y: 22, width: 24, height: 24))
+            ctx.setFillColor((ocean ? UIColor.systemBlue : UIColor.systemIndigo).cgColor)
+            ctx.move(to: CGPoint(x: 0, y: 80))
+            ctx.addLine(to: CGPoint(x: 32, y: 38))
+            ctx.addLine(to: CGPoint(x: 96, y: 105))
+            ctx.addLine(to: CGPoint(x: 96, y: 136))
+            ctx.addLine(to: CGPoint(x: 0, y: 136))
+            ctx.fillPath()
+            ctx.setFillColor(UIColor.black.withAlphaComponent(0.42).cgColor)
+            ctx.fillEllipse(in: CGRect(x: -10, y: 88, width: 185, height: 120))
+        }.cgImage
     }
 
     static var libraryRows: [LibraryWork] {

@@ -35,6 +35,8 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               print('DEVICE=' + device, file=env)
           PY
+      - name: Start the iPhone simulator while building
+        run: xcrun simctl boot "$DEVICE"
       - name: Build the simulator app
         run: |
           rustup target add x86_64-apple-ios
@@ -57,7 +59,9 @@ jobs:
             marker=$name
             if [[ $name = fresh ]]; then marker=visible; fi
             if [[ $name = refreshed ]]; then marker=large-visible; fi
-            for n in {1..60}; do
+            limit=120
+            if [[ $name = catalog ]]; then limit=300; fi
+            for ((n=0; n<limit; n++)); do
               if [[ -s "$data/Documents/$name" && -s "$data/Documents/$marker" ]]; then
                 break
               fi
@@ -76,6 +80,10 @@ jobs:
           capture fresh -SampleDiscovery || result=1
           for screen in search queue recent site domain favorites downloads profile; do
             capture "$screen" -SampleDiscovery "-$screen" || result=1
+          done
+          capture catalog -SampleDiscovery -catalog || result=1
+          for stage in seeded scoped catalog; do
+            if [[ -s "$data/Documents/$stage" ]]; then echo "Verified $stage"; fi
           done
           xcrun simctl ui "$DEVICE" appearance light
           xcrun simctl ui "$DEVICE" content_size accessibility-large

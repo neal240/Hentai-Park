@@ -209,7 +209,12 @@ import SwiftUI
                       }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.accessibilityLabel(Text(word))
                     #if targetEnvironment(simulator)
-                    .onAppear { if PreviewSmoke.requested("search") { PreviewSmoke.mark("search") } }
+                    .onAppear {
+                      if PreviewSmoke.requested("search") { PreviewSmoke.mark("search") }
+                      if PreviewSmoke.requested("catalog") && word == "窗边速写" && scope != nil {
+                        PreviewSmoke.mark("catalog")
+                      }
+                    }
                     #endif
                     Button(role: .destructive) { editHistory(.remove(term: word)) } label: {
                       Image(systemName: "trash").font(.subheadline).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle()).accessibilityLabel(tr("删除") + " " + word)
@@ -286,9 +291,26 @@ import SwiftUI
       query="";term="";rows=[];group=nil;revision+=1;reload+=1
     }.task(id: reload) {
       do {
+        #if targetEnvironment(simulator)
+        if PreviewSmoke.requested("search") {
+          scope = try SearchScope.sampleScope()
+          history = ["山间小径 · 寻找森林深处的春天与色彩，徒步与摄影的城市周末记录", "城市与海", "秋日手记"]
+          availableDomains = ["illustration", "anime", "novel"]
+          return
+        }
+        #endif
         guard let library = InstalledSources.library else { throw SiteReadError.malformed }
         if category == nil && !metadataOnly {
+          #if targetEnvironment(simulator)
+          if PreviewSmoke.requested("catalog") {
+            _ = try await session.searchHistory(historyScope, edit: .remember(term: "窗边速写"))
+            PreviewSmoke.mark("seeded")
+          }
+          #endif
           let all = try await session.searchScope(library, preferred: preferred)
+          #if targetEnvironment(simulator)
+          if PreviewSmoke.requested("catalog") { PreviewSmoke.mark("scoped") }
+          #endif
           try Task.checkCancellation()
           let available = Set(all.sites.compactMap(\.category))
           let known = appleCategoryOptions.map(\.id)
@@ -308,12 +330,6 @@ import SwiftUI
             if stamp==historyEpoch && key==historyScope {historyError=true}
           }
         }
-        #if targetEnvironment(simulator)
-        if PreviewSmoke.requested("search") {
-          history = ["山间小径 · 寻找森林深处的春天与色彩，徒步与摄影的城市周末记录", "城市与海", "秋日手记"]
-          availableDomains = ["illustration", "novel"]
-        }
-        #endif
         if !initialConsumed && !initialKeyword.isEmpty && term.isEmpty { initialConsumed=true;query = initialKeyword; submit() }
         status = nil
       } catch { if !Task.isCancelled { status = "站点加载失败，请重试" } }

@@ -21,6 +21,12 @@ public struct SearchScope: Sendable {
   public let sites: [InstalledSite]
   public let excluded: Set<String>
   fileprivate let referenceDomains: [String: String]
+
+  #if targetEnvironment(simulator)
+  public static func sampleScope() throws -> SearchScope {
+    SearchScope(sites: try InstalledSite.sampleShelves(), excluded: [], referenceDomains: [:])
+  }
+  #endif
 }
 
 extension ProgressSession {
