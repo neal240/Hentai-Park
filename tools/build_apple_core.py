@@ -74,8 +74,9 @@ def build(stage, simulator=False):
         libraries = []
         for target in targets:
             env = dict(common, SDKROOT=sysroot)
-            run('cargo', 'build', '--locked', '--release', '-p', 'park-ffi', '--target', target, env=env)
-            output = CARGO / target / 'release'
+            profile = [] if simulator else ['--release']
+            run('cargo', 'build', '--locked', *profile, '-p', 'park-ffi', '--target', target, env=env)
+            output = CARGO / target / ('debug' if simulator else 'release')
             libraries.append(output / 'libpark_ffi.a')
             generated = stage / target
             run('cargo', 'run', '--locked', '-p', 'park-bindgen', '--', 'generate',
@@ -119,7 +120,9 @@ def build(stage, simulator=False):
         run('xcodebuild', '-project', package / 'Park.xcodeproj', '-scheme', 'HentaiPark',
             '-destination', 'generic/platform=' + platform,
             '-configuration', 'Debug', '-derivedDataPath', derived,
-            *([f'ARCHS={arch}'] if simulator else []), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
+            *([f'ARCHS={arch}', 'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
+              if simulator else ['CODE_SIGNING_ALLOWED=NO']),
+            'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
         app = derived / 'Build/Products' / product_directory / 'HentaiPark.app'
         contents = app / 'Contents' if platform == 'macOS' else app
         bundled = (contents / 'Resources' if platform == 'macOS' else contents) / 'ParkSources'

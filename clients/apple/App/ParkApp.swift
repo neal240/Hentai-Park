@@ -160,6 +160,9 @@ struct ParkApp: App {
             await SubscriptionScheduler.shared.schedule(hours: settings.subscriptionHours)
         } catch {
             if !Task.isCancelled {
+                #if targetEnvironment(simulator)
+                PreviewSmoke.mark("failure-" + String((error as NSError).code))
+                #endif
                 if afterRestore { privacy = nil }
                 failed = true
             }

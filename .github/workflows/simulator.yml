@@ -10,7 +10,7 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,7 @@ jobs:
                      for d in rows if d['name'].startswith('iPhone') and d['isAvailable']]
           if not choices:
               raise RuntimeError('No iOS runtime')
-          runtime, name, device = max(choices, key=lambda v: (v[0],v[1] in ['iPhone 17', 'iPhone 16'],v[1]))
+          runtime, name, device = max(choices, key=lambda v: (v[0][0] == 18,v[0],v[1] in ['iPhone 17', 'iPhone 16'],v[1]))
           print(runtime, name)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               print('DEVICE=' + device, file=env)
@@ -39,7 +39,7 @@ jobs:
           npm install --global pnpm@10.33.2
           pnpm --dir clients/web install --frozen-lockfile
           mkdir -p test
-          PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
+          CARGO_PROFILE_DEV_DEBUG=0 PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
       - name: Verify first launch, discovery and cached refresh
         run: |
           set -euo pipefail
@@ -59,16 +59,19 @@ jobs:
               sleep 1
             done
             sleep 2
-            xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png"
-            test -s "$data/Documents/$name"
+            xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png" || return 1
+            test -s "$data/Documents/$name" || return 1
             [[ "$name" = first-run || -s "$data/Documents/visible" ]]
           }
-          capture first-run
+          result=0
+          capture first-run || result=1
+          find "$data/Documents" -name 'failure-*' -print
           xcrun simctl ui "$DEVICE" appearance dark
-          capture fresh -SampleDiscovery
+          capture fresh -SampleDiscovery || result=1
           xcrun simctl ui "$DEVICE" appearance light
           xcrun simctl ui "$DEVICE" content_size accessibility-large
-          capture refreshed -SampleDiscovery
+          capture refreshed -SampleDiscovery || result=1
+          exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

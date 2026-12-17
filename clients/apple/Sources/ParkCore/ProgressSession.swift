@@ -423,6 +423,14 @@ public actor ProgressSession {
     public static func open(directory: URL) async throws -> ProgressSession {
         let store = try await Task.detached {
             #if os(macOS) || os(iOS)
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-SampleDiscovery") {
+                // Standalone sample store with no real site data or credentials.
+                let temporary = directory.appendingPathComponent("OfflinePreview", isDirectory: true)
+                try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+                return try ProgressStore.openLibrary(supportDirectory: temporary.path)
+            }
+            #endif
             try openPrivateStorage()
             return try ProgressStore.openLibraryWithBrowser(supportDirectory: directory.path, browser: SiteCookieRecovery())
             #else
