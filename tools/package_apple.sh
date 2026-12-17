@@ -28,6 +28,11 @@ test "$(/usr/libexec/PlistBuddy -c 'Print UIDeviceFamily:1' "$ios/Info.plist")" 
 ditto "$ios" "$out/apple-payload/Payload/HentaiPark.app"
 ditto -c -k --keepParent "$out/apple-payload/Payload" "$out/distribution/$prefix-ios-arm64-unsigned.ipa"
 
+if [[ "${PARK_IOS_DEVICE_ONLY:-0}" == 1 ]]; then
+  (cd "$out/distribution" && shasum -a 256 "$prefix-ios-arm64-unsigned.ipa" > "$prefix-ios-arm64-unsigned.ipa.sha256")
+  exit 0
+fi
+
 build_app macOS ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
 mac="$derived/Build/Products/Release/HentaiPark.app"
 lipo "$mac/Contents/MacOS/HentaiPark" -verify_arch arm64 x86_64

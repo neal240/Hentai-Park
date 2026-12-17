@@ -66,7 +66,10 @@ def build(stage):
     headers = stage / 'headers'
     headers.mkdir()
     framework_inputs = []
+    device_only = os.getenv('PARK_IOS_DEVICE_ONLY') == '1'
     for sdk, targets in SLICES.items():
+        if device_only and sdk != 'iphoneos':
+            continue
         sysroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
         libraries = []
         for target in targets:
@@ -110,6 +113,8 @@ def build(stage):
     identity = dict(line.split(' = ', 1) for line in apple_identity().splitlines())
     for platform, sdk, product_directory in (('macOS', 'macosx', 'Debug'), ('iOS', 'iphoneos', 'Debug-iphoneos'),
                                              ('iOS Simulator', 'iphonesimulator', 'Debug-iphonesimulator')):
+        if device_only and sdk != 'iphoneos':
+            continue
         derived = stage / ('derived-' + platform.replace(' ', '-'))
         run('xcodebuild', '-project', package / 'Park.xcodeproj', '-scheme', 'HentaiPark',
             '-destination', 'generic/platform=' + platform,
