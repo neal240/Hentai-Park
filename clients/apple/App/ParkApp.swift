@@ -462,6 +462,7 @@ private enum LibraryDestination {
     @StateObject private var model = LibraryModel()
     @StateObject private var shelf = ShelfOptions()
     @StateObject private var downloadSelection = DownloadSelection()
+    @Environment(\.colorScheme) private var scheme
     @State private var homeRefresh = 0
     @State private var interactionSources = Set<String>()
     @StateObject private var siteDisplayOrder = SiteDisplayOrder()
@@ -611,7 +612,7 @@ private enum LibraryDestination {
                     set: { presented in if !presented { leaveChapter() } }
                 )) {
                     if case .chapter? = destination {
-                        detail(showBack: false)
+                        detail(showBack: false).navigationBarHidden(false)
                     } else {
                         detail(showBack: true).navigationBarHidden(true)
                     }
@@ -625,7 +626,7 @@ private enum LibraryDestination {
             }
             .navigationTitle(access.tr(labels[group]))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarHidden(false)
+            .navigationBarHidden(group == 0)
         }.navigationViewStyle(.stack)
         #else
         if destination != nil { detail(showBack: true) }
@@ -633,16 +634,92 @@ private enum LibraryDestination {
         #endif
     }
 
-    private func discoveryAction(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: icon).font(.title3).foregroundColor(.accentColor)
-                Text(access.tr(title)).font(.subheadline).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var discoveryHeader: some View {
+        HStack(spacing: 0) {
+            if !textSize.isAccessibilityCategory {
+                Text(verbatim: "HentaiPark").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            Spacer(minLength: 4)
+            Button { destination = .rankings } label: {
+                Label(access.tr("排行榜"), systemImage: "chart.bar").frame(minWidth: 44, minHeight: 44)
+            }
+            Button { destination = .search } label: {
+                Label(access.tr("搜索"), systemImage: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+            }
+            Button { destination = .manageSites } label: {
+                Label(access.tr("站点管理"), systemImage: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44)
+            }.accessibilityIdentifier("home-manage-sites")
+            Menu {
+                Button { destination = .reverseImage } label: { Label(access.tr("图片反搜"), systemImage: "photo") }
+                    .accessibilityIdentifier("reverse-image")
+                Button { presentedHistory = .all } label: { Label(access.tr("浏览历史"), systemImage: "clock") }
+                Button { destination = .sites } label: { Label(access.tr("全部站点"), systemImage: "square.grid.2x2") }
+                Button { destination = .subscriptions } label: { Label(access.tr("订阅"), systemImage: "bell") }
+            } label: {
+                Label(access.tr("更多"), systemImage: "ellipsis").frame(minWidth: 44, minHeight: 44)
+            }
+        }
+        .buttonStyle(.plain)
+        .labelStyle(.iconOnly)
+    }
+
+    private func discovery(_ recent: [LibraryWork]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: ParkGap.m) {
+                if textSize.isAccessibilityCategory {
+                    Text(verbatim: "HentaiPark").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                }
+                discoveryHeader
+                if !recent.isEmpty {
+                    Button { presentedHistory = .all } label: {
+                        Label(access.tr("继续看"), systemImage: "clock").font(.headline)
+                    }.buttonStyle(.plain)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: ParkGap.s) {
+                            ForEach(recent, id: \.libraryID) { work in
+                                resumeCard(work)
+                            }
+                        }
+                    }
+                }
+                if let session = model.session, let library = InstalledSources.library {
+                    HomeSiteGroups(session: session, library: library, interests: access.privacy?.homeCategories ?? [],
+                        locale: access.locale, incognito: access.privacy?.incognito == true, revision: homeRefresh, tr: access.tr,
+                        history: { presentedHistory = .domain($0) }, search: { destination = .domainSearch($0) },
+                        references: { destination = .references($0, $1) },
+                        capabilities: { interactionSources = Set($0.filter(\.interaction).map(\.key)) }) { destination = .site($0) }
+                }
+            }
+            .padding(.horizontal, ParkGap.page)
+            .padding(.vertical, ParkGap.s)
+        }
+        .background(ParkPalette.surface(scheme))
+        .refreshable { await refreshDiscovery() }
+    }
+
+    private func refreshDiscovery() { homeRefresh += 1 }
+
+    private func resumeCard(_ work: LibraryWork) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let chapter = work.historyChapter,
+               ["comic","novel","video","voice","bundle"].contains(work.media), work.contentDomain != "live" {
+                Button(work.title) { open(work, chapter) }
+            } else if work.downloaded, !work.invalidDownload, !work.chapters.isEmpty,
+                      ["comic","video","novel","bundle"].contains(work.media) {
+                chapterDisclosure(work, session: nil)
+            } else { Button(work.title) { showDetails(work) } }
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .frame(width: textSize.isAccessibilityCategory ? 220 : 152, alignment: .leading)
+        .padding(ParkGap.m)
+        .background(ParkPalette.card(scheme), in: RoundedRectangle(cornerRadius: ParkRadii.small))
+        .accessibilityElement(children: .contain)
+        .modifier(HistoryRowMenu(enabled: true, work: work, session: model.session,
+                                  offersInteractions: interactionSources.contains(work.source),
+                                  tr: access.tr, detail: { showDetails(work) }))
     }
 
     @ViewBuilder private func section(_ index: Int) -> some View {
@@ -664,8 +741,10 @@ private enum LibraryDestination {
         } else if model.failed {
             Text(access.tr("加载失败"))
             Button(access.tr("重试")) { retry += 1 }
+        } else if index == 0, let rows = model.works {
+            discovery(rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) })
         } else if let rows = model.works {
-            let filtered = index == 1 ? shelf.rows(rows) : index == 2 ? downloadSelection.rows(rows) : rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) }
+            let filtered = index == 1 ? shelf.rows(rows) : downloadSelection.rows(rows)
             let damaged = index == 2 && (downloadSelection.status == nil || downloadSelection.status == 4)
                 ? rows.filter(\.invalidDownload) : []
             List {
@@ -702,17 +781,6 @@ private enum LibraryDestination {
                     Text(access.tr("下载失败"))
                     Button(access.tr("重试")) { downloads.refresh(); retry += 1 }
                 }
-                if index == 0 {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 156 : 86))], spacing: 16) {
-                        discoveryAction("搜索", "magnifyingglass") { destination = .search }
-                        discoveryAction("图片反搜", "photo") { destination = .reverseImage }
-                            .accessibilityIdentifier("reverse-image")
-                        discoveryAction("浏览历史", "clock") { presentedHistory = .all }
-                        discoveryAction("排行榜", "chart.bar") { destination = .rankings }
-                        discoveryAction("全部站点", "square.grid.2x2") { destination = .sites }
-                        discoveryAction("订阅", "bell") { destination = .subscriptions }
-                    }.padding(.vertical, 8)
-                }
                 if index == 1 {
                     if let session = model.session, let library = InstalledSources.library {
                         SiteFavoritesEntry(session: session, library: library, locale: access.locale,
@@ -728,47 +796,23 @@ private enum LibraryDestination {
                             incognito: access.privacy?.incognito == true, tr: access.tr, manageCategories: { destination = .categories })
                     }
                 }
-                Section(header: Text(access.tr(index == 0 ? "继续看" : labels[index]))) {
+                Section(header: Text(access.tr(labels[index]))) {
                     if index == 2, let session=model.session {
                         GameQueueRows(session:session,media:downloadSelection.kind,status:downloadSelection.status,
                                       showEmpty:filtered.isEmpty && damaged.isEmpty,tr:access.tr)
-                    } else if filtered.isEmpty && damaged.isEmpty { Text(access.tr(["没有继续阅读的作品","还没有收藏","没有下载任务"][index])) }
+                    } else if filtered.isEmpty && damaged.isEmpty { Text(access.tr(index == 1 ? "还没有收藏" : "没有下载任务")) }
                     if index == 1, let session = model.session {
                         ShelfWorkGrid(options: shelf, works: filtered, session: session, tr: access.tr,
                             details: showDetails, open: open)
-                    } else {
-                        if index == 2, let session = model.session {
-                            if downloadMode == "grid" {
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
-                                    downloadRows(filtered, session: session)
-                                }
-                            } else { downloadRows(filtered, session: session) }
-                        } else {
-                            ForEach(filtered, id: \.libraryID) { work in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    if let chapter = work.historyChapter,
-                                       ["comic","novel","video","voice","bundle"].contains(work.media), work.contentDomain != "live" {
-                                        Button(work.title) { open(work, chapter) }
-                                    } else if work.downloaded, !work.invalidDownload, !work.chapters.isEmpty,
-                                              ["comic","video","novel","bundle"].contains(work.media) {
-                                        chapterDisclosure(work, session: nil)
-                                    } else { Button(work.title) { showDetails(work) } }
-                                }.accessibilityElement(children: .contain)
-                                 .modifier(HistoryRowMenu(enabled: index == 0, work: work, session: model.session,
-                                                          offersInteractions: interactionSources.contains(work.source),
-                                                          tr: access.tr, detail: { showDetails(work) }))
+                    } else if index == 2, let session = model.session {
+                        if downloadMode == "grid" {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilityCategory ? 220 : 145), alignment: .topLeading)], alignment: .leading, spacing: 16) {
+                                downloadRows(filtered, session: session)
                             }
-                        }
+                        } else { downloadRows(filtered, session: session) }
                     }
                 }
-                if index == 0, let session = model.session, let library = InstalledSources.library {
-                    HomeSiteGroups(session: session, library: library, interests: access.privacy?.homeCategories ?? [],
-                        locale: access.locale, incognito: access.privacy?.incognito == true, revision: homeRefresh, tr: access.tr,
-                        history: { presentedHistory = .domain($0) }, search: { destination = .domainSearch($0) },
-                        references: { destination = .references($0, $1) },
-                        capabilities: { interactionSources = Set($0.filter(\.interaction).map(\.key)) }) { destination = .site($0) }
-                }
-            }.modifier(HomeRefresh(enabled: index == 0, refresh: { homeRefresh += 1 }))
+            }
         } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
 
@@ -1762,15 +1806,6 @@ let appleCategoryOptions: [AppleCategoryOption] = [
     AppleCategoryOption(id: "asmr", label: "音声")
 ]
 
-private struct HomeRefresh: ViewModifier {
-    let enabled: Bool
-    let refresh: @MainActor () -> Void
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled { content.refreshable { await refresh() } }
-        else { content }
-    }
-}
-
 @MainActor private struct HomeSiteGroups: View {
     @EnvironmentObject private var displayOrder: SiteDisplayOrder
     let session: ProgressSession
@@ -1820,84 +1855,165 @@ private struct HomeRefresh: ViewModifier {
         }
     }
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizeCategory) private var textSize
+
+    private func filterMenu(_ title: String, _ current: String, _ options: [(String, String)],
+                            select: @escaping (String) -> Void) -> some View {
+        Menu {
+            ForEach(options, id: \.0) { option in
+                Button { select(option.0) } label: {
+                    if current == option.0 {
+                        Label(tr(option.1), systemImage: "checkmark")
+                    } else { Text(tr(option.1)) }
+                }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr(title)).font(.caption).foregroundStyle(.secondary)
+                    Text(tr(options.first { $0.0 == current }?.1 ?? "全部")).font(.subheadline.bold())
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").font(.caption)
+            }
+            .foregroundColor(ParkPalette.onSurface(scheme))
+            .padding(.horizontal, ParkGap.m).padding(.vertical, ParkGap.s)
+            .background(ParkPalette.card(scheme), in: RoundedRectangle(cornerRadius: ParkRadii.small))
+            .overlay(RoundedRectangle(cornerRadius: ParkRadii.small).stroke(ParkPalette.outlineVariant(scheme)))
+        }.disabled(saving)
+    }
+
+    @ViewBuilder private var filters: some View {
+        filterMenu("内容范围", dimension, [("all", "全部"), ("twoD", "二次元"), ("threeD", "三次元")]) {
+            save(dimension: $0, media: media)
+        }
+        filterMenu("媒体类型", media, [("all", "全部"), ("image", "图片"), ("video", "视频"),
+                                      ("voice", "音频"), ("other", "其他")]) {
+            save(dimension: dimension, media: $0)
+        }
+    }
+
+    private func domainHeader(_ option: AppleCategoryOption, rows: [InstalledSite], catalogs: [InstalledSite]) -> some View {
+        let isExpanded = expanded.contains(option.id)
+        return HStack(spacing: 0) {
+            Text(tr(option.label)).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Menu {
+                Button(tr("浏览历史")) { history(option.id) }
+                    .accessibilityIdentifier("domain-history:" + option.id)
+                if !catalogs.isEmpty {
+                    Button(tr("搜索作品资料")) { references(option.id, catalogs) }
+                        .accessibilityIdentifier("domain-references:" + option.id)
+                }
+                if let first = rows.first, rows.count > 1 {
+                    Menu(tr("选择展示站点")) {
+                        ForEach(rows) { site in
+                            Button(site.name ?? site.key) {
+                                guard site.key != first.key else { return }
+                                update {
+                                    try await session.moveSite(library, key: site.key, anchor: first.key, after: false)
+                                    displayOrder.clear()
+                                    NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
+                                }
+                            }
+                            .accessibilityIdentifier("featured-site:" + site.key)
+                        }
+                    }
+                    .accessibilityIdentifier("choose-featured-site:" + option.id)
+                }
+            } label: {
+                Label(tr("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            if rows.count > 1 {
+                Button {
+                    update {
+                        expanded = Set(try await session.setHomeDomain(option.id, expanded: !isExpanded))
+                    }
+                } label: {
+                    Label(tr(isExpanded ? "收起" : "展开"), systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }.disabled(saving)
+            }
+            Button { search(option.id) } label: {
+                Label(tr("搜索"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }.accessibilityIdentifier("domain-search:" + option.id)
+        }.buttonStyle(.plain)
+    }
+
+    private func siteShelf(_ site: InstalledSite) -> some View {
+        let visible = !hidden.contains(site.key)
+        return VStack(alignment: .leading, spacing: ParkGap.s) {
+            HStack(spacing: 0) {
+                Button { open(site) } label: {
+                    HStack {
+                        ParkSiteAvatar(name: site.name ?? site.key, brandColor: site.brandColor)
+                        Text(site.name ?? site.key).font(.headline)
+                        Spacer(minLength: 4)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.contextMenu {
+                    Button(tr("站点设置")) { optionsSite = site }
+                    visibilityButton(site)
+                }
+                if !dataSaver && site.entryFeed != nil {
+                    Button {
+                        update { hidden = Set(try await session.setHomeSite(site.key, visible: !visible)) }
+                    } label: {
+                        Image(systemName: visible ? "eye" : "eye.slash").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text(tr("显示该站点的作品并自动加载")))
+                    .accessibilityAddTraits(visible ? [.isSelected] : [])
+                    .disabled(saving)
+                }
+                Button { open(site) } label: {
+                    HStack(spacing: 4) {
+                        Text(tr("进入")).font(.subheadline)
+                        Image(systemName: "chevron.forward").font(.caption)
+                    }.frame(minWidth: 44, minHeight: 44)
+                }
+            }.buttonStyle(.plain)
+            if !dataSaver && visible && site.entryFeed != nil {
+                HomeFeedPreview(session: session, library: library, site: site, locale: locale,
+                                incognito: incognito, tr: tr, translation: translation, revision: feedRevision)
+            }
+        }
+    }
+
     var body: some View {
-        Section(header: Text(tr("首页兴趣"))) {
+        LazyVStack(alignment: .leading, spacing: ParkGap.m) {
+            if textSize.isAccessibilityCategory {
+                VStack(spacing: ParkGap.s) { filters }
+            } else {
+                HStack(spacing: ParkGap.m) { filters }
+            }
+            HStack {
+                Text(tr("首页兴趣")).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                TranslationControls(page: translation, tr: tr).frame(minWidth: 44, minHeight: 44)
+                Button {
+                    if !dataSaver { feedRevision += 1 }
+                    attempt += 1
+                } label: {
+                    Label(tr("刷新"), systemImage: "arrow.clockwise").frame(minWidth: 44, minHeight: 44)
+                }
+            }.labelStyle(.iconOnly).buttonStyle(.plain)
             if dataSaver {
                 Text(tr(savingMode.searchOnlySources
                     ? "主页和域页仅显示站点入口；站点页不自动加载作品，只响应搜索"
                     : "主页和域页仅显示站点入口，进入站点后再加载作品"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            HStack {
-                TranslationControls(page: translation, tr: tr)
-                Spacer()
-                Button(tr("刷新")) { if !dataSaver { feedRevision += 1 }; attempt += 1 }
-            }.buttonStyle(.borderless)
-            Picker(tr("内容范围"), selection: Binding(get: { dimension }, set: { save(dimension: $0, media: media) })) {
-                Text(tr("全部")).tag("all")
-                Text(tr("二次元")).tag("twoD")
-                Text(tr("三次元")).tag("threeD")
-            }.pickerStyle(.menu).disabled(saving)
-            Picker(tr("媒体类型"), selection: Binding(get: { media }, set: { save(dimension: dimension, media: $0) })) {
-                Text(tr("全部")).tag("all")
-                Text(tr("图片")).tag("image")
-                Text(tr("视频")).tag("video")
-                Text(tr("音频")).tag("voice")
-                Text(tr("其他")).tag("other")
-            }.pickerStyle(.menu).disabled(saving)
             if failed { Button(tr("站点加载失败，请重试")) { attempt += 1 } }
             ForEach(categories) { option in
                 let rows = displayOrder.ordered(sites.filter { $0.isBrowsableSite && $0.category == option.id })
                 let catalogs = displayOrder.ordered(sites.filter { $0.offersReference(in: option.id) })
                 if (!rows.isEmpty || !catalogs.isEmpty) && (interests.isEmpty || interests.contains(option.id)) {
-                    DisclosureGroup(isExpanded: Binding(get: { expanded.contains(option.id) }, set: { yes in
-                        update {
-                            expanded = Set(try await session.setHomeDomain(option.id, expanded: yes))
-                        }
-                    })) {
-                        Button(tr("搜索")) { search(option.id) }
-                            .accessibilityIdentifier("domain-search:" + option.id)
-                        Button(tr("浏览历史")) { history(option.id) }
-                            .accessibilityIdentifier("domain-history:" + option.id)
-                        if !catalogs.isEmpty {
-                            Button(tr("搜索作品资料")) { references(option.id, catalogs) }
-                                .accessibilityIdentifier("domain-references:" + option.id)
-                        }
-                        if let first = rows.first, rows.count > 1 {
-                            Menu(tr("选择展示站点")) {
-                                ForEach(rows) { site in
-                                    Button(site.name ?? site.key) {
-                                        guard site.key != first.key else { return }
-                                        update {
-                                            try await session.moveSite(library, key: site.key, anchor: first.key, after: false)
-                                            displayOrder.clear()
-                                            NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
-                                        }
-                                    }
-                                    .accessibilityIdentifier("featured-site:" + site.key)
-                                }
-                            }
-                            .accessibilityIdentifier("choose-featured-site:" + option.id)
-                        }
-                    } label: { Text(tr(option.label)).font(.headline) }
+                    Divider()
+                    domainHeader(option, rows: rows, catalogs: catalogs)
                     ForEach(rows.prefix(expanded.contains(option.id) ? rows.count : 1)) { site in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Button { open(site) } label: {
-                                HStack {
-                                    Text(site.name ?? site.key).font(.headline)
-                                    Spacer()
-                                    Image(systemName: "chevron.forward").font(.caption)
-                                }.contentShape(Rectangle())
-                            }.contextMenu {
-                                Button(tr("站点设置")) { optionsSite = site }
-                                visibilityButton(site)
-                            }
-                            if !dataSaver && !hidden.contains(site.key) && site.entryFeed != nil {
-                                HomeFeedPreview(session: session, library: library, site: site, locale: locale,
-                                                incognito: incognito, tr: tr, translation: translation, revision: feedRevision)
-                            }
-                        }
-                        .buttonStyle(.borderless)
+                        siteShelf(site)
                     }
                 }
             }
@@ -1972,30 +2088,33 @@ private struct HomeRefresh: ViewModifier {
     @State private var cursorHistory = Set<String>()
     @Environment(\.sizeCategory) private var textSize
 
-    private var placeholder: String {
-        switch site.mediaType {
-        case "voice": return "headphones"
-        case "video": return "film"
-        case "game": return "gamecontroller"
-        case "post", "article": return "doc.text"
-        default: return "book.closed"
-        }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if loading { ProgressView() }
+        let aspect = ParkAspect.batchAspect(for: works, mediaType: site.mediaType, category: site.category)
+        let width: CGFloat = textSize.isAccessibilityCategory ? 192 : (aspect > 1 ? 184 : 112)
+        return VStack(alignment: .leading, spacing: ParkGap.s) {
+            if loading && works.isEmpty {
+                ParkShelfSkeleton(aspect: aspect, cardWidth: width)
+                    .padding(.horizontal, -ParkGap.page)
+                    .accessibilityHidden(true)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: ParkGap.m) {
                     ForEach(works) { work in
                         Button { selected = work } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                ShelfCover(session: session, source: site.key, address: work.cover ?? "", placeholder: placeholder)
-                                    .frame(height: 140).background(Color.secondary.opacity(0.08))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                ParkCoverImage(session: session, source: site.key, address: work.cover ?? "",
+                                    aspect: aspect,
+                                    placeholder: ParkAspect.placeholderSymbol(mediaType: work.mediaKind ?? site.mediaType, category: site.category),
+                                    coverBlurred: work.coverBlurred == true, duration: work.duration,
+                                    badge: work.badge, badgeColor: work.badgeColor)
                                 RemoteText(original: work.title, dictionary: nil, session: session, library: library, locale: locale, page: translation)
-                                    .font(.subheadline).lineLimit(3).multilineTextAlignment(.leading)
-                            }.frame(width: textSize.isAccessibilityCategory ? 188 : 108)
+                                    .font(.subheadline.weight(.medium)).lineLimit(textSize.isAccessibilityCategory ? 4 : 2)
+                                    .multilineTextAlignment(.leading)
+                                let metadata = ParkWorkMetadata.items(for: work, mediaType: work.mediaKind ?? site.mediaType, tr: tr)
+                                if !metadata.isEmpty {
+                                    Text(metadata.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }.frame(width: width, alignment: .leading)
                         }.buttonStyle(.plain).disabled(!site.detail)
                     }
                     // Keep the continuation trigger at the end of the horizontal

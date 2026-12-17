@@ -1,5 +1,7 @@
 name: Apple builds
 on:
+  push:
+    branches: [fix/ios-discovery]
   pull_request:
     paths:
       - 'clients/apple/**'
