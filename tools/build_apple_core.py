@@ -66,7 +66,9 @@ def build(stage, simulator=False):
     headers = stage / 'headers'
     headers.mkdir()
     framework_inputs = []
-    slices = {'iphonesimulator': ('aarch64-apple-ios-sim',)} if simulator else SLICES
+    arch = platform.machine()
+    target = 'x86_64-apple-ios' if arch == 'x86_64' else 'aarch64-apple-ios-sim'
+    slices = {'iphonesimulator': (target,)} if simulator else SLICES
     for sdk, targets in slices.items():
         sysroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
         libraries = []
@@ -117,7 +119,7 @@ def build(stage, simulator=False):
         run('xcodebuild', '-project', package / 'Park.xcodeproj', '-scheme', 'HentaiPark',
             '-destination', 'generic/platform=' + platform,
             '-configuration', 'Debug', '-derivedDataPath', derived,
-            *(['ARCHS=arm64'] if simulator else []), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
+            *([f'ARCHS={arch}'] if simulator else []), 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
         app = derived / 'Build/Products' / product_directory / 'HentaiPark.app'
         contents = app / 'Contents' if platform == 'macOS' else app
         bundled = (contents / 'Resources' if platform == 'macOS' else contents) / 'ParkSources'

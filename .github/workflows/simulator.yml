@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
           PY
       - name: Build the simulator app
         run: |
-          rustup target add aarch64-apple-ios-sim
+          rustup target add x86_64-apple-ios
           npm install --global pnpm@10.33.2
           pnpm --dir clients/web install --frozen-lockfile
           mkdir -p test
