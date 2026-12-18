@@ -303,7 +303,7 @@ import UniformTypeIdentifiers
   private let statuses = ["等待下载", "下载中", "已暂停", "下载完成", "下载失败"]
 
   private var filters: some View {
-    HStack(spacing: 8) {
+    ParkFlowLayout {
       Menu {
         Picker(tr("媒体类型"), selection: $selection.kind) {
           Text(tr("全部")).tag(nil as String?)
@@ -359,18 +359,18 @@ import UniformTypeIdentifiers
           actions
         }
       }.padding(.horizontal, 16)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          if selection.selecting {
+      Group {
+        if selection.selecting {
+          ParkFlowLayout {
             queueButton(resume: false, selected: true).buttonStyle(ParkGlassPillButtonStyle())
             queueButton(resume: true, selected: true).buttonStyle(ParkGlassPillButtonStyle())
             Button(tr("删除下载"), role: .destructive) {
               targets = works.filter { selection.selected.contains($0.libraryID) }
               confirming = !targets.isEmpty
             }.disabled(selection.selected.isEmpty)
-          } else { filters }
-        }.padding(.horizontal, 16).padding(.vertical, 3)
-      }
+          }
+        } else { filters }
+      }.padding(.horizontal, 16).padding(.vertical, 3)
       if let importMessage { Text(tr(importMessage)).padding(.horizontal) }
       if failed { Text(tr("操作失败，请重试")).padding(.horizontal) }
       if catalogFailed {

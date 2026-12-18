@@ -590,7 +590,7 @@ private enum LibraryDestination {
         .task(id: retry) {
             await model.refresh()
             #if targetEnvironment(simulator)
-            if PreviewSmoke.requested("search") || PreviewSmoke.requested("catalog") { destination = .search }
+            if PreviewSmoke.requested("search") || PreviewSmoke.requested("catalog") || PreviewSmoke.resultScreen != nil { destination = .search }
             if PreviewSmoke.requested("site"), let sample = try? InstalledSite.sampleShelves().first {
                 destination = .site(sample)
             }
@@ -3627,6 +3627,10 @@ enum PreviewSmoke {
             ctx.setFillColor(UIColor.black.withAlphaComponent(0.42).cgColor)
             ctx.fillEllipse(in: CGRect(x: -10, y: 88, width: 185, height: 120))
         }.cgImage
+    }
+
+    static var resultScreen: String? {
+        ["results", "no-results", "large-results"].first { requested($0) }
     }
 
     static var libraryRows: [LibraryWork] {

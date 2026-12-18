@@ -44,7 +44,7 @@ jobs:
           pnpm --dir clients/web install --frozen-lockfile
           mkdir -p test
           CARGO_PROFILE_DEV_DEBUG=0 PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
-      - name: Verify first launch, tab contents, domain, site grid and cached refresh
+      - name: Verify populated and empty search results, history and other tabs
         run: |
           set -euo pipefail
           app=com.hentaipark.hentaiPark
@@ -77,6 +77,8 @@ jobs:
           capture first-run || result=1
           find "$data/Documents" -name 'failure-*' -print
           xcrun simctl ui "$DEVICE" appearance dark
+          capture results -SampleDiscovery -results || result=1
+          capture no-results -SampleDiscovery -no-results || result=1
           capture fresh -SampleDiscovery || result=1
           for screen in search queue recent site domain favorites downloads profile; do
             capture "$screen" -SampleDiscovery "-$screen" || result=1
@@ -87,6 +89,7 @@ jobs:
           done
           xcrun simctl ui "$DEVICE" appearance light
           xcrun simctl ui "$DEVICE" content_size accessibility-large
+          capture large-results -SampleDiscovery -large-results || result=1
           capture refreshed -SampleDiscovery -large || result=1
           exit "$result"
       - uses: actions/upload-artifact@v4

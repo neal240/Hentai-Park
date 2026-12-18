@@ -493,6 +493,13 @@ enum ParkAspect {
             .task(id: source + "|" + address) {
                 appeared = false
                 guard !address.isEmpty else { pixels = nil; return }
+                #if targetEnvironment(simulator)
+                if PreviewSmoke.enabled && address.hasPrefix("https://sample.invalid/") {
+                    pixels = PreviewSmoke.sampleCover("sample-" + address.suffix(1))
+                    appeared = true
+                    return
+                }
+                #endif
                 if let cached = ParkCoverCache.shared.image(source: source, address: address) {
                     fromCache = true
                     pixels = cached
@@ -854,6 +861,74 @@ enum ParkWorkMetadata {
         }
         return Array(parts.prefix(2))
     }
+}
+
+// For selection lists where the enclosing screen owns navigation and actions.
+@MainActor struct ParkResultPreview<Title: View>: View {
+  let session: ProgressSession
+  let site: InstalledSite
+  let item: SiteWork
+  let tr: (String) -> String
+  var gridAspect: CGFloat? = nil
+  @ViewBuilder let title: () -> Title
+  @Environment(\.sizeCategory) private var textSize
+
+  @ViewBuilder var body: some View {
+    let aspect = gridAspect ?? ParkAspect.itemAspect(for: item, mediaType: site.mediaType, category: site.category)
+    if gridAspect != nil {
+      VStack(alignment: .leading, spacing: 6) {
+        cover(item, aspect: aspect)
+        caption(item, grid: true)
+      }
+    } else {
+      HStack(spacing: 12) {
+        if !(item.cover ?? "").isEmpty {
+          cover(item, aspect: aspect).frame(width: aspect >= 1 ? 96 : 56)
+        }
+        caption(item, grid: false)
+      }
+    }
+  }
+
+  private func cover(_ item: SiteWork, aspect: CGFloat) -> some View {
+    ParkCoverImage(session: session, source: site.key, address: item.cover ?? "", aspect: aspect,
+      placeholder: ParkAspect.placeholderSymbol(mediaType: item.mediaKind ?? site.mediaType, category: site.category),
+      coverBlurred: item.coverBlurred == true, duration: item.duration, maxDecodeSize: 360)
+  }
+
+  private func caption(_ item: SiteWork, grid: Bool) -> some View {
+    let meta = ParkWorkMetadata.items(for: item, mediaType: item.mediaKind ?? site.mediaType, tr: tr)
+    return VStack(alignment: .leading, spacing: 4) {
+      title().font(grid ? .subheadline.weight(.medium) : .body)
+        .foregroundStyle(.primary).lineLimit(textSize.isAccessibilityCategory ? nil : 2)
+      if !meta.isEmpty {
+        Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+@MainActor struct ParkResultLink: View {
+  let title: String
+  var subtitle: String? = nil
+  let icon: String
+  let action: () -> Void
+  @Environment(\.sizeCategory) private var textSize
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: icon).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.body).lineLimit(textSize.isAccessibilityCategory ? nil : 2)
+          if let subtitle, !subtitle.isEmpty {
+            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+          }
+        }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+  }
 }
 
 @MainActor struct ParkWorkContextMenu: ViewModifier {
@@ -1387,6 +1462,22 @@ struct ParkEmptyStateView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
+    }
+}
+
+// Keep toolbar actions reachable without a partially clipped last button.
+struct ParkAdaptiveToolbar<Content: View>: View {
+    @ViewBuilder let controls: (Bool) -> Content
+
+    var body: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { controls(false) }.fixedSize(horizontal: true, vertical: false)
+                ParkFlowLayout { controls(true) }
+            }
+        } else {
+            ParkFlowLayout { controls(true) }
+        }
     }
 }
 

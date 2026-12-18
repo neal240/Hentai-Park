@@ -27,6 +27,17 @@ public struct SearchScope: Sendable {
     SearchScope(sites: try InstalledSite.sampleShelves(), excluded: [], referenceDomains: [:])
   }
   #endif
+
+  public var included: [InstalledSite] { sites.filter { !excluded.contains($0.key) } }
+
+  // Match the active scope locally. Do not rebuild the plugin catalog on every keystroke.
+  public func identifiers(for word: String) async -> [String: String] {
+    var patterns = [String: String]()
+    for site in included where site.detail {
+      if let pattern = site.workIDPattern, !pattern.isEmpty { patterns[site.key] = pattern }
+    }
+    return matchingWorkIds(patterns: patterns, query: word)
+  }
 }
 
 extension ProgressSession {
@@ -82,6 +93,7 @@ extension ProgressSession {
     let referenceCategories = category.map { [$0] } ?? domains
     var referenceDomains = [String: String]()
     let available = try await installedSites(library).filter { site in
+      guard site.searchEnabled else { return false }
       if metadataOnly {
         guard site.search == true || site.metadataSearch,
               let domain = referenceCategories.first(where: { site.offersReference(in: $0) }) else { return false }
@@ -144,7 +156,7 @@ public actor AggregateSearch {
     words=([keyword]+translatedKeywords.prefix(8)).map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty && seen.insert($0.lowercased()).inserted}
     self.revealBlocked = revealBlocked
     referenceDomains = scope.referenceDomains
-    let included = self.keyword.isEmpty ? [] : scope.sites.filter { !scope.excluded.contains($0.key) }
+    let included = self.keyword.isEmpty ? [] : scope.included
     order = included.map(\.key)
     pending = order
     rows = Dictionary(uniqueKeysWithValues: included.map { ($0.key, SiteSearchSection(site: $0)) })
@@ -220,3 +232,24 @@ public actor AggregateSearch {
     publish.yield(order.compactMap { rows[$0] })
   }
 }
+
+#if targetEnvironment(simulator)
+extension SiteSearchSection {
+  public static func samples(_ scope: SearchScope, empty: Bool) throws -> [SiteSearchSection] {
+    try scope.sites.enumerated().map { i, site in
+      var row = SiteSearchSection(site: site)
+      row.busy = false
+      row.hasNext = false
+      if empty || i == 0 { return row }
+      if i == 2 { row.error = SiteReadError.malformed; return row }
+      let titles = ["山间小径 · 一场关于春日森林与摄影的旅行", "海边的夏天", "松林画室", "清晨的湖面"]
+      row.items = try titles.enumerated().map { idx, title in
+        var item: [String: Any] = ["id": idx == 2 ? "710032" : "mock-\(idx)", "title": title, "authors": ["工作室"], "pages": idx + 14]
+        if i == 1 { item["cover"] = "https://sample.invalid/\(idx)" }
+        return try JSONDecoder().decode(SiteWork.self, from: JSONSerialization.data(withJSONObject: item))
+      }
+      return row
+    }
+  }
+}
+#endif
