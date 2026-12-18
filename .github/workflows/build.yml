@@ -78,6 +78,7 @@ jobs:
           PARK_IOS_DEVICE_ONLY: ${{ matrix.arch == 'ios-arm64' && '1' || '0' }}
         run: |
           if [[ "$PARK_IOS_DEVICE_ONLY" == 1 ]]; then
+            python3 tools/check_full_apple_ui.py
             export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
           fi
           xcodebuild -version
