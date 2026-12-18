@@ -856,6 +856,74 @@ enum ParkWorkMetadata {
     }
 }
 
+// For selection lists where the enclosing screen owns navigation and actions.
+@MainActor struct ParkResultPreview<Title: View>: View {
+  let session: ProgressSession
+  let site: InstalledSite
+  let item: SiteWork
+  let tr: (String) -> String
+  var gridAspect: CGFloat? = nil
+  @ViewBuilder let title: () -> Title
+  @Environment(\.sizeCategory) private var textSize
+
+  @ViewBuilder var body: some View {
+    let aspect = gridAspect ?? ParkAspect.itemAspect(for: item, mediaType: site.mediaType, category: site.category)
+    if gridAspect != nil {
+      VStack(alignment: .leading, spacing: 6) {
+        cover(item, aspect: aspect)
+        caption(item, grid: true)
+      }
+    } else {
+      HStack(spacing: 12) {
+        if !(item.cover ?? "").isEmpty {
+          cover(item, aspect: aspect).frame(width: aspect >= 1 ? 96 : 56)
+        }
+        caption(item, grid: false)
+      }
+    }
+  }
+
+  private func cover(_ item: SiteWork, aspect: CGFloat) -> some View {
+    ParkCoverImage(session: session, source: site.key, address: item.cover ?? "", aspect: aspect,
+      placeholder: ParkAspect.placeholderSymbol(mediaType: item.mediaKind ?? site.mediaType, category: site.category),
+      coverBlurred: item.coverBlurred == true, duration: item.duration, maxDecodeSize: 360)
+  }
+
+  private func caption(_ item: SiteWork, grid: Bool) -> some View {
+    let meta = ParkWorkMetadata.items(for: item, mediaType: item.mediaKind ?? site.mediaType, tr: tr)
+    return VStack(alignment: .leading, spacing: 4) {
+      title().font(grid ? .subheadline.weight(.medium) : .body)
+        .foregroundStyle(.primary).lineLimit(textSize.isAccessibilityCategory ? nil : 2)
+      if !meta.isEmpty {
+        Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+@MainActor struct ParkResultLink: View {
+  let title: String
+  var subtitle: String? = nil
+  let icon: String
+  let action: () -> Void
+  @Environment(\.sizeCategory) private var textSize
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: icon).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.body).lineLimit(textSize.isAccessibilityCategory ? nil : 2)
+          if let subtitle, !subtitle.isEmpty {
+            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+          }
+        }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
+  }
+}
+
 @MainActor struct ParkWorkContextMenu: ViewModifier {
     let session: ProgressSession
     let library: SourceLibrary

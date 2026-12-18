@@ -284,9 +284,11 @@ import SwiftUI
                 }.pickerStyle(.menu).disabled(folders.isEmpty)
                 ForEach(items) { item in
                     Button { selected = item } label: {
-                        RemoteText(original: item.title, dictionary: nil, session: session, library: library,
-                                   locale: locale, page: translationPage)
-                    }
+                        ParkResultPreview(session: session, site: site, item: item, tr: tr) {
+                            RemoteText(original: item.title, dictionary: nil, session: session, library: library,
+                                       locale: locale, page: translationPage)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
                 if loading {
                     ProgressView()

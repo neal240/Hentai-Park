@@ -321,15 +321,13 @@ import SwiftUI
                 identifierMenu
               }
             }
-            if !suggestionKey.isEmpty && suggestionsFor==suggestionKey {
+            if links.isEmpty && !suggestionKey.isEmpty && suggestionsFor==suggestionKey {
               ForEach(suggestionSites){source in
                 if let words=suggestions[source.key],!words.isEmpty{
                   Section(header:Text(source.name ?? source.key)){
                     ForEach(words,id:\.keyword){suggestion in
-                      Button {
+                      ParkResultLink(title: suggestion.label, subtitle: suggestion.subtitle, icon: "magnifyingglass") {
                         queryFocused=false;suggestions=[:];suggestedRoute=(source,suggestion.keyword)
-                      } label: {
-                        VStack(alignment:.leading){Text(suggestion.label);if !suggestion.subtitle.isEmpty {Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary)}}
                       }
                     }
                   }
@@ -631,37 +629,10 @@ import SwiftUI
     } else { content(item, grid: grid, aspect: aspect) }
   }
 
-  @ViewBuilder private func content(_ item: SiteWork, grid: Bool, aspect: CGFloat) -> some View {
-    if grid {
-      VStack(alignment: .leading, spacing: 6) {
-        cover(item, aspect: aspect)
-        caption(item, grid: true)
-      }
-    } else {
-      HStack(spacing: 12) {
-        if !(item.cover ?? "").isEmpty {
-          cover(item, aspect: aspect).frame(width: aspect >= 1 ? 96 : 56)
-        }
-        caption(item, grid: false)
-      }
+  private func content(_ item: SiteWork, grid: Bool, aspect: CGFloat) -> some View {
+    ParkResultPreview(session: session, site: site, item: item, tr: tr, gridAspect: grid ? aspect : nil) {
+      Text(item.title)
     }
-  }
-
-  private func cover(_ item: SiteWork, aspect: CGFloat) -> some View {
-    ParkCoverImage(session: session, source: site.key, address: item.cover ?? "", aspect: aspect,
-      placeholder: ParkAspect.placeholderSymbol(mediaType: item.mediaKind ?? site.mediaType, category: site.category),
-      coverBlurred: item.coverBlurred == true, duration: item.duration, maxDecodeSize: 360)
-  }
-
-  private func caption(_ item: SiteWork, grid: Bool) -> some View {
-    let meta = ParkWorkMetadata.items(for: item, mediaType: item.mediaKind ?? site.mediaType, tr: tr)
-    return VStack(alignment: .leading, spacing: 4) {
-      Text(item.title).font(grid ? .subheadline.weight(.medium) : .body)
-        .foregroundStyle(.primary).lineLimit(textSize.isAccessibilityCategory ? nil : 2)
-      if !meta.isEmpty {
-        Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
