@@ -59,23 +59,27 @@ def verify_resources(resources, bundled):
             raise ValueError(f'应用产物内置资源内容不一致：{name}')
 
 
-def build(stage):
+def build(stage, simulator=False):
     common = dict(os.environ, CARGO_TARGET_DIR=str(CARGO), IPHONEOS_DEPLOYMENT_TARGET='15.0',
                   MACOSX_DEPLOYMENT_TARGET='12.0')
     bindings = stage / 'bindings'
     headers = stage / 'headers'
     headers.mkdir()
     framework_inputs = []
-    device_only = os.getenv('PARK_IOS_DEVICE_ONLY') == '1'
-    for sdk, targets in SLICES.items():
+    device_only = os.getenv('PARK_IOS_DEVICE_ONLY') == '1' and not simulator
+    arch = os.uname().machine
+    target = 'x86_64-apple-ios' if arch == 'x86_64' else 'aarch64-apple-ios-sim'
+    slices = {'iphonesimulator': (target,)} if simulator else SLICES
+    for sdk, targets in slices.items():
         if device_only and sdk != 'iphoneos':
             continue
         sysroot = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
         libraries = []
         for target in targets:
             env = dict(common, SDKROOT=sysroot)
-            run('cargo', 'build', '--locked', '--release', '-p', 'park-ffi', '--target', target, env=env)
-            output = CARGO / target / 'release'
+            profile = [] if simulator else ['--release']
+            run('cargo', 'build', '--locked', *profile, '-p', 'park-ffi', '--target', target, env=env)
+            output = CARGO / target / ('debug' if simulator else 'release')
             libraries.append(output / 'libpark_ffi.a')
             generated = stage / target
             run('cargo', 'run', '--locked', '-p', 'park-bindgen', '--', 'generate',
@@ -113,13 +117,15 @@ def build(stage):
     identity = dict(line.split(' = ', 1) for line in apple_identity().splitlines())
     for platform, sdk, product_directory in (('macOS', 'macosx', 'Debug'), ('iOS', 'iphoneos', 'Debug-iphoneos'),
                                              ('iOS Simulator', 'iphonesimulator', 'Debug-iphonesimulator')):
-        if device_only and sdk != 'iphoneos':
+        if (simulator and sdk != 'iphonesimulator') or (device_only and sdk != 'iphoneos'):
             continue
         derived = stage / ('derived-' + platform.replace(' ', '-'))
         run('xcodebuild', '-project', package / 'Park.xcodeproj', '-scheme', 'HentaiPark',
             '-destination', 'generic/platform=' + platform,
             '-configuration', 'Debug', '-derivedDataPath', derived,
-            'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
+            *([f'ARCHS={arch}', 'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
+              if simulator else ['CODE_SIGNING_ALLOWED=NO']),
+            'CODE_SIGN_ENTITLEMENTS=', 'build', cwd=package)
         app = derived / 'Build/Products' / product_directory / 'HentaiPark.app'
         contents = app / 'Contents' if platform == 'macOS' else app
         bundled = (contents / 'Resources' if platform == 'macOS' else contents) / 'ParkSources'
@@ -132,6 +138,9 @@ def build(stage):
             raise ValueError('应用目标平台、安装身份或版本与构建配置不一致')
         executable = (contents / 'MacOS' if platform == 'macOS' else contents) / metadata['CFBundleExecutable']
         run('xcrun', 'vtool', '-show-build', executable)
+        if simulator:
+            run('ditto', app, ROOT / 'test/HentaiPark.app')
+            return
     (APPLE / 'Generated').mkdir(exist_ok=True)
     previous = []
     installed = []
@@ -157,4 +166,4 @@ if __name__ == '__main__':
         raise SystemExit('Apple 目标需要安装 Xcode 的 macOS 主机')
     (ROOT / 'build').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'build') as temp:
-        build(Path(temp))
+        build(Path(temp), simulator=os.getenv('PARK_SIMULATOR_ONLY') == '1')

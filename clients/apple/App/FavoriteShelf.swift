@@ -593,6 +593,12 @@ enum DownloadTileAction: Equatable {
         .task(id: "\(work.source)|\(work.workId)|\(allowRemote)|\(work.chapters.count)") {
             descriptor = nil
             offlinePixels = nil
+            #if targetEnvironment(simulator)
+            if PreviewSmoke.enabled && work.source == "sample" && work.workId != "sample-2" {
+                offlinePixels = PreviewSmoke.sampleCover(work.workId)
+                return
+            }
+            #endif
             if work.downloaded && !work.invalidDownload && work.media == "comic" {
                 if let asset = try? await session.offlineCoverAsset(work),
                    let decoded = try? await decodedPage(asset, maxSize: 360) {

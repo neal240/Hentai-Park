@@ -493,6 +493,13 @@ enum ParkAspect {
             .task(id: source + "|" + address) {
                 appeared = false
                 guard !address.isEmpty else { pixels = nil; return }
+                #if targetEnvironment(simulator)
+                if PreviewSmoke.enabled && address.hasPrefix("https://sample.invalid/") {
+                    pixels = PreviewSmoke.sampleCover("sample-" + address.suffix(1))
+                    appeared = true
+                    return
+                }
+                #endif
                 if let cached = ParkCoverCache.shared.image(source: source, address: address) {
                     fromCache = true
                     pixels = cached

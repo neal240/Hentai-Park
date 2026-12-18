@@ -22,6 +22,12 @@ public struct SearchScope: Sendable {
   public let excluded: Set<String>
   fileprivate let referenceDomains: [String: String]
 
+  #if targetEnvironment(simulator)
+  public static func sampleScope() throws -> SearchScope {
+    SearchScope(sites: try InstalledSite.sampleShelves(), excluded: [], referenceDomains: [:])
+  }
+  #endif
+
   public var included: [InstalledSite] { sites.filter { !excluded.contains($0.key) } }
 
   // Match the active scope locally. Do not rebuild the plugin catalog on every keystroke.
@@ -227,3 +233,24 @@ public actor AggregateSearch {
     publish.yield(order.compactMap { rows[$0] })
   }
 }
+
+#if targetEnvironment(simulator)
+extension SiteSearchSection {
+  public static func samples(_ scope: SearchScope, empty: Bool) throws -> [SiteSearchSection] {
+    try scope.sites.enumerated().map { i, site in
+      var row = SiteSearchSection(site: site)
+      row.busy = false
+      row.hasNext = false
+      if empty || i == 0 { return row }
+      if i == 2 { row.error = SiteReadError.malformed; return row }
+      let titles = ["山间小径 · 一场关于春日森林与摄影的旅行", "海边的夏天", "松林画室", "清晨的湖面"]
+      row.items = try titles.enumerated().map { idx, title in
+        var item: [String: Any] = ["id": idx == 2 ? "710032" : "mock-\(idx)", "title": title, "authors": ["工作室"], "pages": idx + 14]
+        if i == 1 { item["cover"] = "https://sample.invalid/\(idx)" }
+        return try JSONDecoder().decode(SiteWork.self, from: JSONSerialization.data(withJSONObject: item))
+      }
+      return row
+    }
+  }
+}
+#endif

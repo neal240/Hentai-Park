@@ -50,16 +50,28 @@ struct ParkApp: App {
     @NSApplicationDelegateAdaptor(DesktopActivation.self) private var desktop
     #endif
     @StateObject private var access = LibraryAccess()
+    #if targetEnvironment(simulator)
+    @State private var sampleDestination: LibraryDestination?
+    #endif
     @StateObject private var downloads = DownloadQueue()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
+            #if targetEnvironment(simulator)
+            if PreviewSmoke.enabled {
+                LibraryWindow(access: access, group: .constant(PreviewSmoke.tab), destination: $sampleDestination)
+                    .environmentObject(downloads).environmentObject(downloads.recordings)
+            } else {
+                ProtectedWindow(access: access).environmentObject(downloads).environmentObject(downloads.recordings)
+            }
+            #else
             ProtectedWindow(access: access).environmentObject(downloads).environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
                 .accentColor(access.privacy?.seedColor.map { Color(parkRGB: $0) })
             #if os(macOS)
                 .environmentObject(desktop)
+            #endif
             #endif
         }
             .onChange(of: phase) { downloads.transition($0) }
@@ -156,6 +168,9 @@ struct ParkApp: App {
             await SubscriptionScheduler.shared.schedule(hours: settings.subscriptionHours)
         } catch {
             if !Task.isCancelled {
+                #if targetEnvironment(simulator)
+                PreviewSmoke.mark("failure-" + String((error as NSError).code))
+                #endif
                 if afterRestore { privacy = nil }
                 failed = true
             }
@@ -303,6 +318,9 @@ struct ParkApp: App {
             if let settings = access.privacy {
                 if settings.adultConfirmed != true {
                     AppleOnboardingPanel(access: access, confirmingAge: true)
+                        #if targetEnvironment(simulator)
+                        .onAppear { PreviewSmoke.mark("first-run") }
+                        #endif
                 } else if access.locked {
                     VStack {
                         Text(access.tr("HentaiPark 已锁定"))
@@ -435,6 +453,14 @@ private final class LibraryModel: ObservableObject {
                 guard generation == current, !Task.isCancelled else { await opened.close(); return }
                 session = opened
             }
+            #if targetEnvironment(simulator)
+            if PreviewSmoke.enabled {
+                // Do not fetch user history in the synthetic shelf fixture.
+                hiddenHistory = []
+                works = PreviewSmoke.requested("recent") || PreviewSmoke.requested("queue") ? PreviewSmoke.libraryRows : []
+                return
+            }
+            #endif
             let rows = try await opened.libraryWorks()
             let hidden = try await opened.hiddenHistoryIDs(rows)
             if generation == current && !Task.isCancelled { hiddenHistory = hidden; works = rows }
@@ -569,6 +595,12 @@ private enum LibraryDestination {
         }
         .task(id: retry) {
             await model.refresh()
+            #if targetEnvironment(simulator)
+            if PreviewSmoke.requested("search") || PreviewSmoke.requested("catalog") || PreviewSmoke.resultScreen != nil { destination = .search }
+            if PreviewSmoke.requested("site"), let sample = try? InstalledSite.sampleShelves().first {
+                destination = .site(sample)
+            }
+            #endif
             if let session = model.session { await shelf.refresh(session) }
         }
         .onChange(of: downloads.revision) { _ in retry += 1 }
@@ -769,6 +801,9 @@ private enum LibraryDestination {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(access.tr("我的")).font(.largeTitle.bold())
+                            #if targetEnvironment(simulator)
+                            .onAppear { if PreviewSmoke.requested("profile") { PreviewSmoke.mark("profile") } }
+                            #endif
                         Spacer()
                         Text("HentaiPark").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     }
@@ -892,6 +927,9 @@ private enum LibraryDestination {
                             LazyHStack(alignment: .top, spacing: ParkGap.s) {
                                 ForEach(recent, id: \.libraryID) { work in
                                     resumeCard(work)
+                                        #if targetEnvironment(simulator)
+                                        .onAppear { if PreviewSmoke.requested("recent") { PreviewSmoke.mark("recent") } }
+                                        #endif
                                 }
                             }
                         }
@@ -918,6 +956,9 @@ private enum LibraryDestination {
                     HStack(spacing: 12) {
                         VStack(spacing: 4) {
                             Text(access.tr("收藏")).font(.title2.bold())
+                            #if targetEnvironment(simulator)
+                            .onAppear { if PreviewSmoke.requested("favorites") { PreviewSmoke.mark("favorites") } }
+                            #endif
                             Capsule().fill(Color(parkRGB: 0xD97757)).frame(width: 24, height: 3)
                         }
                         Button { destination = .updates(shelf.category) } label: {
@@ -957,6 +998,9 @@ private enum LibraryDestination {
                             Label(access.tr(downloadMode == "grid" ? "列表" : "网格"), systemImage: downloadMode == "grid" ? "list.bullet" : "square.grid.2x2").labelStyle(.iconOnly)
                         }
                         .buttonStyle(ParkCircleGlassButtonStyle())
+                        #if targetEnvironment(simulator)
+                        .onAppear { if PreviewSmoke.requested("downloads") { PreviewSmoke.mark("downloads") } }
+                        #endif
                         .disabled(savingDownloadMode)
                         .task(id: retry) {
                             do { let mode = try await session.downloadDisplayMode(); try Task.checkCancellation(); if !savingDownloadMode { downloadMode = mode; downloadModeError = false } }
@@ -1107,6 +1151,9 @@ private enum LibraryDestination {
                     Task { await downloads.toggle(work, resume: resume, fallback: session) }
                 }.buttonStyle(.borderless).accessibilityHint(Text(work.title))
                  .accessibilityIdentifier("download-toggle:" + work.source + ":" + work.workId)
+                 #if targetEnvironment(simulator)
+                 .onAppear { if PreviewSmoke.requested("queue") && state == 4 { PreviewSmoke.mark("queue") } }
+                 #endif
             }
         }
     }
@@ -2270,7 +2317,13 @@ private struct HomeRefresh: ViewModifier {
         }.task(id: attempt) {
             do {
                 let settings = try await session.privacySettings()
+                #if targetEnvironment(simulator)
+                let values: [InstalledSite]
+                if PreviewSmoke.enabled { values = try InstalledSite.sampleShelves() }
+                else { values = try await session.installedSites(library) }
+                #else
                 let values = try await session.installedSites(library)
+                #endif
                 try Task.checkCancellation()
                 dimension = settings.homeDimension ?? "all"
                 media = settings.homeMedia ?? "all"
@@ -2278,6 +2331,11 @@ private struct HomeRefresh: ViewModifier {
                 expandedDomains = Set(settings.homeExpandedDomains ?? [])
                 hidden = Set(settings.homeHiddenSources ?? [])
                 sites = values
+                #if targetEnvironment(simulator)
+                if PreviewSmoke.requested("domain") {
+                    selectedDomain = appleCategoryOptions.first { $0.id == "illustration" }
+                }
+                #endif
                 capabilities(values)
                 failed = false
             } catch { if !Task.isCancelled { failed = true } }
@@ -2288,6 +2346,9 @@ private struct HomeRefresh: ViewModifier {
         #if os(iOS)
         .fullScreenCover(item: $selectedDomain) { option in
             domainPage(for: option)
+            #if targetEnvironment(simulator)
+                .onAppear { if PreviewSmoke.requested("domain") { PreviewSmoke.mark("domain") } }
+            #endif
         }
         #else
         .sheet(item: $selectedDomain) { option in
@@ -2464,6 +2525,13 @@ private struct HomeRefresh: ViewModifier {
                                 }
                             }.frame(width: width, alignment: .leading)
                         }.buttonStyle(.plain).disabled(!site.detail)
+                        #if targetEnvironment(simulator)
+                        .onAppear {
+                            if PreviewSmoke.enabled && work.id == "demo-0" {
+                                PreviewSmoke.mark(PreviewSmoke.requested("large") ? "large-visible" : "visible")
+                            }
+                        }
+                        #endif
                     }
                     // Keep the continuation trigger at the end of the horizontal
                     // shelf.  An onAppear outside this scroll view fires while the
@@ -2521,7 +2589,10 @@ private struct HomeRefresh: ViewModifier {
             }
             do {
                 func fetch(_ ticket: ManualRead?) async throws -> SiteWorkPage {
-                    try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
+                    #if targetEnvironment(simulator)
+                    if PreviewSmoke.enabled { return try PreviewSmoke.page() }
+                    #endif
+                    return try await session.sitePage(library, site: site, keyword: "", page: append ? pageNumber + 1 : 1, cursor: append ? cursor : nil, confirmation: ticket)
                 }
                 // Automatic previews should not open verification sheets while scrolling.
                 let page: SiteWorkPage
@@ -2532,6 +2603,9 @@ private struct HomeRefresh: ViewModifier {
                     page = try await fetch(nil)
                 }
                 try Task.checkCancellation()
+                #if targetEnvironment(simulator)
+                let hadSnapshot = !works.isEmpty
+                #endif
                 let incoming = (page.items + page.sections.flatMap(\.items))
                     .filter { seenIDs.insert($0.id).inserted }
                 if append {
@@ -2540,6 +2614,12 @@ private struct HomeRefresh: ViewModifier {
                 } else {
                     works = incoming
                     showingSnapshot = false
+                    #if targetEnvironment(simulator)
+                    if PreviewSmoke.enabled && site.category == "illustration" && works.count == 5 && works.first?.title == "山间小径" {
+                        if PreviewSmoke.requested("large") && hadSnapshot { PreviewSmoke.mark("refreshed") }
+                        if !hadSnapshot { PreviewSmoke.mark("fresh") }
+                    }
+                    #endif
                     if works.isEmpty && !incognito { HomePreviewCache.clear(site: site.key) }
                     pageNumber = 1
                 }
@@ -3531,3 +3611,71 @@ private struct AppleSettingsForm<Content: View>: View {
         .environment(\.layoutDirection, access.locale == "ar" ? .rightToLeft : .leftToRight)
     }
 }
+
+#if targetEnvironment(simulator)
+enum PreviewSmoke {
+    static func requested(_ name: String) -> Bool {
+        enabled && ProcessInfo.processInfo.arguments.contains("-" + name)
+    }
+    static var tab: Int {
+        if requested("favorites") { return 1 }
+        if requested("downloads") || requested("queue") { return 2 }
+        if requested("profile") { return 3 }
+        return 0
+    }
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-SampleDiscovery")
+
+    static func mark(_ name: String) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? Data("ok".utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
+    }
+
+    // In-memory stand-in for a decoded offline comic page. No requests to real sites.
+    @MainActor static func sampleCover(_ id: String) -> CGImage? {
+        let size = CGSize(width: 96, height: 136)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let ctx = renderer.cgContext
+            let ocean = id == "sample-1"
+            ctx.setFillColor((ocean ? UIColor.systemTeal : UIColor.systemOrange).cgColor)
+            ctx.fill(CGRect(origin: .zero, size: size))
+            ctx.setFillColor(UIColor.systemYellow.cgColor)
+            ctx.fillEllipse(in: CGRect(x: 52, y: 22, width: 24, height: 24))
+            ctx.setFillColor((ocean ? UIColor.systemBlue : UIColor.systemIndigo).cgColor)
+            ctx.move(to: CGPoint(x: 0, y: 80))
+            ctx.addLine(to: CGPoint(x: 32, y: 38))
+            ctx.addLine(to: CGPoint(x: 96, y: 105))
+            ctx.addLine(to: CGPoint(x: 96, y: 136))
+            ctx.addLine(to: CGPoint(x: 0, y: 136))
+            ctx.fillPath()
+            ctx.setFillColor(UIColor.black.withAlphaComponent(0.42).cgColor)
+            ctx.fillEllipse(in: CGRect(x: -10, y: 88, width: 185, height: 120))
+        }.cgImage
+    }
+
+    static var resultScreen: String? {
+        ["results", "no-results", "large-results"].first { requested($0) }
+    }
+
+    static var libraryRows: [LibraryWork] {
+        let titles = ["山间小径与森林的四季 · 春季漫步篇 2026 特别增刊 海边小镇的摄影与旅行笔记",
+                      "城市与海", "秋日手记：一路向南的美术馆之旅"]
+        return titles.enumerated().map { index, title in
+            LibraryWork(downloaded: true, invalidDownload: false, pendingDeletion: nil,
+                        downloadStatus: index == 0 ? 4 : 2, readerMode: nil, media: "comic",
+                        source: "sample", workId: "sample-\(index)", title: title, categoryNames: [],
+                        favorite: false, historyMs: 1, historyChapter: "1", historyPage: 0,
+                        chapters: [], contentDomain: "illustration", itemKind: "comic")
+        }
+    }
+
+    static func page() throws -> SiteWorkPage {
+        let names = ["山间小径", "城市与海", "清晨的湖面", "秋日手记", "星空"]
+        let rows: [SiteWork] = try names.enumerated().map { index, title in
+            let item: [String: Any] = ["id": "demo-\(index)", "title": title, "authors": ["工作室"],
+                                       "pages": 16 + index, "uploaded": "2026-12-01", "cover": "https://sample.invalid/\(index)"]
+            return try JSONDecoder().decode(SiteWork.self, from: JSONSerialization.data(withJSONObject: item))
+        }
+        return SiteWorkPage(items: rows + [rows[0]], hasNext: false, cursor: nil, receivedCount: 6)
+    }
+}
+#endif

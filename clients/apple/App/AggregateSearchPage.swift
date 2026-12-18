@@ -345,6 +345,14 @@ import SwiftUI
                         Text(word).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
                       }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.accessibilityLabel(Text(word))
+                    #if targetEnvironment(simulator)
+                    .onAppear {
+                      if PreviewSmoke.requested("search") { PreviewSmoke.mark("search") }
+                      if PreviewSmoke.requested("catalog") && word == "窗边速写" && scope != nil {
+                        PreviewSmoke.mark("catalog")
+                      }
+                    }
+                    #endif
                     Button(role: .destructive) { editHistory(.remove(term: word)) } label: {
                       Image(systemName: "trash").font(.subheadline).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle()).accessibilityLabel(tr("删除") + " " + word)
                     }
@@ -413,10 +421,36 @@ import SwiftUI
       query="";term="";rows=[];group=nil;revision+=1;reload+=1
     }.task(id: reload) {
       do {
+        #if targetEnvironment(simulator)
+        if PreviewSmoke.resultScreen != nil {
+          let sample = try SearchScope.sampleScope()
+          scope = sample
+          availableDomains = ["illustration", "anime", "novel"]
+          query = "710032"
+          submit()
+          return
+        }
+        if PreviewSmoke.requested("search") {
+          scope = try SearchScope.sampleScope()
+          history = ["山间小径 · 寻找森林深处的春天与色彩，徒步与摄影的城市周末记录", "城市与海", "秋日手记"]
+          availableDomains = ["illustration", "anime", "novel"]
+          return
+        }
+        #endif
         guard let library = InstalledSources.library else { throw SiteReadError.malformed }
         let next = try await session.searchScope(library, category: domain, preferred: preferred, metadataOnly: metadataOnly)
         try Task.checkCancellation()
         if category == nil && !metadataOnly {
+          #if targetEnvironment(simulator)
+          if PreviewSmoke.requested("catalog") {
+            _ = try await session.searchHistory(historyScope, edit: .remember(term: "窗边速写"))
+            PreviewSmoke.mark("seeded")
+          }
+          #endif
+          #if targetEnvironment(simulator)
+          if PreviewSmoke.requested("catalog") { PreviewSmoke.mark("scoped") }
+          #endif
+
           let all: SearchScope
           if domain == nil { all = next }
           else { all = try await session.searchScope(library, preferred: preferred) }
@@ -442,6 +476,28 @@ import SwiftUI
       } catch { if !Task.isCancelled { status = "站点加载失败，请重试" } }
     }.task(id: revision) {
       guard let library = InstalledSources.library, let scope, !term.isEmpty else { return }
+      #if targetEnvironment(simulator)
+      if let screen = PreviewSmoke.resultScreen {
+        let empty = screen == "no-results"
+        guard let sampleRows = try? SiteSearchSection.samples(scope, empty: empty) else { return }
+        rows = sampleRows
+        receivedSnapshot = true
+        for _ in 0..<120 {
+          if Task.isCancelled { return }
+          if matches == ["fixture-1": "710032"] { break }
+          try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard !Task.isCancelled, matches == ["fixture-1": "710032"] else { return }
+        if empty {
+          guard resultGroups.isEmpty else { return }
+        } else {
+          guard resultGroups.map(\.id) == ["fixture-1", "fixture-3"],
+                resultGroups.first?.items.first?.id == "710032" else { return }
+        }
+        PreviewSmoke.mark(screen)
+        return
+      }
+      #endif
       if !metadataOnly {
         let word = term
         // Pure manifest lookup happens before an ordinary search can transmit a recognized work URL.

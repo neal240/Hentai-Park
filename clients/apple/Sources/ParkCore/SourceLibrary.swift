@@ -1248,3 +1248,18 @@ extension ProgressSession {
     }
   }
 }
+
+#if targetEnvironment(simulator)
+extension InstalledSite {
+  public static func sampleShelves() throws -> [InstalledSite] {
+    let rows = [("illustration", "image", "松林画室"), ("illustration", "image", "月刊"),
+                ("anime", "video", "光影剧场"), ("novel", "novel", "桥边书屋")]
+    return try rows.enumerated().map { index, row in
+      try InstalledSite(["key": "fixture-\(index)", "name": row.2, "category": row.0, "type": row.1,
+                         "color": index % 2 == 0 ? "#408080" : "#BF6743",
+                         "idPattern": index == 1 ? "^([0-9]+)$" : "",
+                         "detail": true, "search": true, "entryFeed": ["key": "sample"]])
+    }
+  }
+}
+#endif

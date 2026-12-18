@@ -1115,6 +1115,11 @@ enum SourceResultsMerge {
                     isLive: site.category == "live",
                     onOpen: { selected = item },
                     onBlocked: { works.removeAll { $0.id == item.id } })
+                  #if targetEnvironment(simulator)
+                  .onAppear {
+                    if PreviewSmoke.requested("site") && item.id == "demo-0" { PreviewSmoke.mark("site") }
+                  }
+                  #endif
                 }
               }
             }
@@ -1188,6 +1193,14 @@ enum SourceResultsMerge {
     .onChange(of:scope){_ in voiceForm="all";voiceLanguage="all"}
     .task(id: attempt) { [attempt] in
       if delivered == attempt { return }
+      #if targetEnvironment(simulator)
+      if PreviewSmoke.requested("site") {
+        works = (try? PreviewSmoke.page().items.dropLast().map { $0 }) ?? []
+        loading = false
+        delivered = attempt
+        return
+      }
+      #endif
       loading = true
       problem = nil
       do {

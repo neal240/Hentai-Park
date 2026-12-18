@@ -1,0 +1,103 @@
+name: iPhone Simulator smoke test
+on:
+  push:
+    branches: [test/ios-full-0174]
+permissions:
+  contents: read
+concurrency:
+  group: ios-simulator-smoke
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 70
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: clients/web/.nvmrc
+      - name: Select an available simulated iPhone
+        run: |
+          python3 tools/check_full_apple_ui.py
+          xcodebuild -version
+          xcrun simctl list runtimes
+          python3 - <<'PY'
+          import subprocess, json, os, re
+          devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','-j']))['devices']
+          choices = [(tuple(map(int,re.findall(r'\d+',runtime))), d['name'], d['udid'])
+                     for runtime, rows in devices.items() if '.iOS-' in runtime
+                     for d in rows if d['name'].startswith('iPhone') and d['isAvailable']]
+          if not choices:
+              raise RuntimeError('No iOS runtime')
+          runtime, name, device = max(choices, key=lambda v: (v[0][0] == 26,v[0],v[1] in ['iPhone 16', 'iPhone 15 Pro'], v[1] == 'iPhone 16e', v[1]))
+          print(runtime, name)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('DEVICE=' + device, file=env)
+          PY
+      - name: Start the iPhone simulator while building
+        run: xcrun simctl boot "$DEVICE"
+      - name: Build the simulator app
+        run: |
+          rustup target add x86_64-apple-ios
+          npm install --global pnpm@10.33.2
+          pnpm --dir clients/web install --frozen-lockfile
+          mkdir -p test
+          CARGO_PROFILE_DEV_DEBUG=0 PARK_SIMULATOR_ONLY=1 python3 tools/build_apple_core.py
+      - name: Verify populated and empty search results, history and other tabs
+        run: |
+          set -euo pipefail
+          app=com.hentaipark.hentaiPark
+          mkdir -p test/screens
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" test/HentaiPark.app
+          data=$(xcrun simctl get_app_container "$DEVICE" "$app" data)
+          capture() {
+            name=$1
+            shift
+            xcrun simctl launch --terminate-running-process "$DEVICE" "$app" -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN "$@"
+            marker=$name
+            if [[ $name = fresh ]]; then marker=visible; fi
+            if [[ $name = refreshed ]]; then marker=large-visible; fi
+            limit=120
+            if [[ $name = catalog ]]; then limit=300; fi
+            for ((n=0; n<limit; n++)); do
+              if [[ -s "$data/Documents/$name" && -s "$data/Documents/$marker" ]]; then
+                break
+              fi
+              sleep 1
+            done
+            sleep 3
+            xcrun simctl io "$DEVICE" screenshot "test/screens/$name.png" || return 1
+            echo "Screen $name captured"
+            test -s "$data/Documents/$name" && test -s "$data/Documents/$marker" || return 1
+            echo "Verified $name ($marker)"
+          }
+          result=0
+          capture first-run || result=1
+          find "$data/Documents" -name 'failure-*' -print
+          xcrun simctl ui "$DEVICE" appearance dark
+          capture results -SampleDiscovery -results || result=1
+          capture no-results -SampleDiscovery -no-results || result=1
+          capture fresh -SampleDiscovery || result=1
+          for screen in search queue recent site domain favorites downloads profile; do
+            capture "$screen" -SampleDiscovery "-$screen" || result=1
+          done
+          xcrun simctl ui "$DEVICE" appearance light
+          xcrun simctl ui "$DEVICE" content_size accessibility-large
+          capture large-results -SampleDiscovery -large-results || result=1
+          capture refreshed -SampleDiscovery -large || result=1
+          xcrun simctl ui "$DEVICE" content_size large
+          capture catalog -SampleDiscovery -catalog || result=1
+          for stage in seeded scoped catalog; do
+            if [[ -s "$data/Documents/$stage" ]]; then echo "Verified $stage"; fi
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screens
+          path: test/screens/*.png
+          retention-days: 3
+          if-no-files-found: warn
