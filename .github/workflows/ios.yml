@@ -1,5 +1,6 @@
 name: Apple builds
 on:
+  workflow_dispatch:
   push:
     branches: [fix/ios-discovery]
   pull_request:
@@ -21,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   search-references:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/fix/ios-discovery' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -33,7 +34,7 @@ jobs:
     with:
       matrix: '{"include":[{"platform":"apple","os":"macos-15","arch":"universal"}]}'
   iphone:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/fix/ios-discovery' && github.event_name != 'pull_request'
     uses: ./.github/workflows/build.yml
     with:
       matrix: '{"include":[{"platform":"apple","os":"macos-15-intel","arch":"ios-arm64"}]}'
