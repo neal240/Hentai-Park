@@ -1390,6 +1390,22 @@ struct ParkEmptyStateView: View {
     }
 }
 
+// Keep toolbar actions reachable without a partially clipped last button.
+struct ParkAdaptiveToolbar<Content: View>: View {
+    @ViewBuilder let controls: (Bool) -> Content
+
+    var body: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { controls(false) }.fixedSize(horizontal: true, vertical: false)
+                ParkFlowLayout { controls(true) }
+            }
+        } else {
+            ParkFlowLayout { controls(true) }
+        }
+    }
+}
+
 struct ParkSearchCapsule: View {
     @Environment(\.colorScheme) private var scheme
     @Binding var text: String

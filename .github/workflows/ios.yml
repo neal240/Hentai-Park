@@ -20,6 +20,13 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  search-references:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -p park-ffi --lib search_reference_tests
   build:
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/build.yml
