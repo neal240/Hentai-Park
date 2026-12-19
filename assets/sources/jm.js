@@ -27,7 +27,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.19', minAppVersion: '0.9.2',
+  version: '0.0.20', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -458,7 +458,7 @@ Park.register({
     if (path === '/login' && json.code !== undefined && Number(json.code) !== 200) {
       throw Park.error('LOGIN_REQUIRED', '需要登录');
     }
-    if (path === '/favorite' && Number(json.code) === 401) {
+    if ((path === '/favorite' || path === '/favorite_folder') && Number(json.code) === 401) {
       throw Park.error('LOGIN_REQUIRED', '需要登录', { status: 401 });
     }
     if (json.code === 401) throw Park.error('HTTP', '禁漫线路 {value0} 异常（HTTP {value1}）', {
@@ -469,6 +469,8 @@ Park.register({
       if (/不存在|not found|找不到/i.test(msg)) throw Park.error('NOT_FOUND', msg);
       throw Park.error('HTTP', '禁漫：{value0}', { params: {value0: msg} });
     }
+    // 收藏写入的回执不作为成功依据，调用方会重新读取作品或目标夹。
+    if (form && (path === '/favorite' || path === '/favorite_folder')) return;
     return typeof json.data === 'string' ? this.decrypt(json.data, `${ts}${this.DATA_SECRET}`) : json.data;
   },
 
@@ -565,12 +567,12 @@ Park.register({
     return { items, page, totalPages, total, hasNext: totalPages ? page < totalPages : items.length >= 80 };
   },
 
-  async favoriteListing(params) {
+  async accountApi(path, params, form) {
     // 自动选线可能随网络变化，收藏请求必须沿用登录时的主机。
     const host = this.loginHost();
     if (!host) throw Park.error('LOGIN_REQUIRED', '需要登录');
     try {
-      return await this.requestApi(host, '/favorite', params);
+      return await this.requestApi(host, path, params, form);
     } catch (error) {
       if (error.code === 'LOGIN_REQUIRED' && this.loginHost() === host) {
         this.store.set('loginHost', null);
@@ -581,7 +583,7 @@ Park.register({
   },
 
   async favoriteFolders() {
-    const data = await this.favoriteListing();
+    const data = await this.accountApi('/favorite');
     if (!Array.isArray(data?.folder_list)) throw Park.error('PARSE', '站点返回了无效结果');
     const folders = new Map();
     for (const entry of data.folder_list) {
@@ -599,7 +601,7 @@ Park.register({
     if (!Number.isSafeInteger(page) || page < 1 || (folder != null && !/^\d+$/.test(folder))) {
       throw Park.error('CONFIG', '原站互动数据无效');
     }
-    const data = await this.favoriteListing({ folder_id: folder ?? '0', page, o: 'mr' });
+    const data = await this.accountApi('/favorite', { folder_id: folder ?? '0', page, o: 'mr' });
     if (!Array.isArray(data?.list) || !/^\d+$/.test(String(data.total)) ||
         data.list.some(row => !/^[1-9]\d*$/.test(String(row?.id)))) {
       throw Park.error('PARSE', '站点返回了无效结果');
@@ -608,6 +610,43 @@ Park.register({
     const total = Number(data.total);
     const totalPages = Math.ceil(total / 20);
     return { items: data.list.map(row => this.toItem(row)), page, total, totalPages, hasNext: page < totalPages };
+  },
+
+  favoriteTarget: true,
+
+  async interaction(id, req = {}) {
+    const aid = String(id).replace(/^jm/i, '');
+    const folder = req.folder;
+    if (!/^\d{3,9}$/.test(aid) ||
+        (folder != null && (req.value !== true || typeof folder !== 'string' || !/^[1-9]\d*$/.test(folder))) ||
+        (req.value !== undefined && (req.type !== 'favorite' || typeof req.value !== 'boolean'))) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    if (folder != null && !(await this.favoriteFolders()).some(entry => entry.id === folder)) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    const read = async () => {
+      const album = await this.accountApi('/album', { id: aid });
+      if (String(album?.id) !== aid || typeof album.is_favorite !== 'boolean') {
+        throw Park.error('PARSE', '原站互动数据无效');
+      }
+      return album.is_favorite;
+    };
+    let saved = await read();
+    if (req.value !== undefined && saved !== req.value) {
+      // /favorite 切换状态。只提交一次，回读确认，不在失败后重放。
+      await this.accountApi('/favorite', undefined, { aid });
+      saved = await read();
+      if (saved !== req.value) throw Park.error('AUTH', '原站操作未成功，请重试');
+    }
+    if (folder != null) {
+      await this.accountApi('/favorite_folder', undefined, { type: 'move', folder_id: folder, aid });
+      // 按收藏时间倒序核对目标夹。移动未确认时保留原站现状，不能再次切换收藏。
+      const page = await this.favorites({ folder, page: 1 });
+      if (!page.items.some(item => item.id === aid)) throw Park.error('AUTH', '原站操作未成功，请重试');
+      return [{ type: 'favorite', value: true, folder }];
+    }
+    return [{ type: 'favorite', value: saved }];
   },
 
   pickedTags(options) {

@@ -104,6 +104,128 @@ import SwiftUI
     }
 }
 
+private extension Notification.Name {
+    static let parkSiteFavoriteChanged = Notification.Name("ParkSiteFavoriteChanged")
+}
+
+@MainActor struct SiteFavoriteButton: View {
+    let work: LibraryWork
+    let site: InstalledSite
+    let session: ProgressSession
+    let library: SourceLibrary
+    let tr: (String) -> String
+    let login: () -> Void
+
+    private enum StateValue: Equatable {
+        case loading, signedOut, ready(Bool), failed
+    }
+    @State private var state = StateValue.loading
+    @State private var revision = 0
+    @State private var writing = false
+    @State private var folders: [ProgressSession.SiteFolder] = []
+    @State private var choosing = false
+    @StateObject private var prompt = SitePrompt()
+
+    var body: some View {
+        Button {
+            guard !writing else { return }
+            switch state {
+            case .signedOut: login()
+            case .failed: reload()
+            case .ready(false) where site.favoriteTarget:
+                state = .loading
+                Task { await chooseFolder() }
+            case .ready(let saved): update(.favorite(enabled: !saved))
+            case .loading: break
+            }
+        } label: {
+            if writing || state == .loading {
+                HStack { ProgressView().controlSize(.small); Text(tr("站点收藏")) }
+            } else if state == .signedOut {
+                Label(tr("站点收藏") + " · " + tr("去登录"), systemImage: "person.crop.circle")
+            } else if state == .failed {
+                Label(tr("站点收藏") + " · " + tr("重试"), systemImage: "arrow.clockwise")
+            } else {
+                Label(tr(state == .ready(true) ? "取消原站收藏" : "站点收藏"),
+                      systemImage: state == .ready(true) ? "heart.fill" : "heart")
+            }
+        }
+        .disabled(writing || state == .loading)
+        .confirmationDialog(tr("选择原站收藏夹"), isPresented: $choosing, titleVisibility: .visible) {
+            Button(tr("默认")) { update(.favorite(enabled: true)) }
+            ForEach(folders) { folder in
+                Button(folder.name) { update(.favoriteIn(folder: folder.id)) }
+            }
+            Button(tr("取消"), role: .cancel) {}
+        }
+        .siteConfirmation(prompt, tr: tr)
+        .task(id: revision) { if !writing { await perform(nil) } }
+        .onReceive(NotificationCenter.default.publisher(for: .parkSiteAccountChanged)) { event in
+            if event.object as? String == work.source { reload() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .parkSiteFavoriteChanged)) { event in
+            if event.object as? LibraryWorkID == work.libraryID, !writing { reload() }
+        }
+    }
+
+    private func reload() {
+        choosing = false
+        folders = []
+        state = .loading
+        revision += 1
+    }
+
+    private func chooseFolder() async {
+        let epoch = revision
+        do {
+            let result = try await prompt.perform {
+                try await session.siteFavoriteFolders(library, site: site, confirmation: $0)
+            }
+            guard epoch == revision else { return }
+            folders = result
+            state = .ready(false)
+            choosing = true
+        } catch {
+            guard epoch == revision else { return }
+            if case SourceFailure.LoginRequired = error { state = .signedOut }
+            else { state = .failed }
+        }
+    }
+
+    private func update(_ change: SitePreference) {
+        guard !writing, case .ready = state else { return }
+        writing = true
+        Task { await perform(change) }
+    }
+
+    private func perform(_ change: SitePreference?) async {
+        let epoch = revision
+        defer {
+            if change != nil {
+                writing = false
+                if epoch != revision { reload() }
+            }
+        }
+        do {
+            let rows = try await session.siteInteractions(library, work: work, change: change)
+            guard !Task.isCancelled, epoch == revision else { return }
+            guard case .flag(let saved) = rows.first(where: { $0.type == "favorite" })?.value else {
+                state = .failed
+                return
+            }
+            state = .ready(saved)
+            if change != nil {
+                NotificationCenter.default.post(name: .parkSiteFavoriteChanged, object: work.libraryID,
+                                                userInfo: ["source": work.source])
+            }
+        } catch {
+            guard !Task.isCancelled, epoch == revision else { return }
+            if case SourceFailure.LoginRequired = error { state = .signedOut }
+            else { state = .failed }
+        }
+    }
+}
+
 @MainActor struct HistorySiteInteractions: View {
     @StateObject private var prompt = SitePrompt()
     let work: LibraryWork
@@ -133,6 +255,9 @@ import SwiftUI
                             Label(tr("原站收藏"), systemImage: item.value == .flag(true) ? "heart.fill" : "heart")
                         }
                             .confirmationDialog(tr("选择原站收藏夹"), isPresented: $choosing, titleVisibility: .visible) {
+                                if item.value != .flag(true) {
+                                    Button(tr("默认")) { update(.favorite(enabled: true)) }
+                                }
                                 ForEach(folders) { folder in
                                     Button(folder.name) { update(.favoriteIn(folder: folder.id)) }
                                 }
@@ -149,13 +274,12 @@ import SwiftUI
                                     }
                                     try Task.checkCancellation()
                                     folders = response
-                                    folderError = response.isEmpty
                                 } catch { if !Task.isCancelled { folderError = true } }
                             }
-                            .disabled(folders.isEmpty && (item.value != .flag(true) || item.canUnset == false))
+                            .disabled(folders.isEmpty && item.value == .flag(true) && item.canUnset == false)
                         if folderError {
                             Button(tr("操作失败，请重试")) { reload += 1 }
-                        } else if folders.isEmpty { ProgressView() }
+                        }
                     } else {
                         let active = item.value == .flag(true)
                         Toggle(tr(item.type == "like" ? "原站点赞" : "原站收藏"), isOn: Binding(get: { active },set: { on in
@@ -189,6 +313,14 @@ import SwiftUI
             let next = try await session.siteInteractions(library,work:work,change:change)
             try Task.checkCancellation()
             interactions = next
+            if let change {
+                switch change {
+                case .favorite, .favoriteIn:
+                    NotificationCenter.default.post(name: .parkSiteFavoriteChanged, object: work.libraryID,
+                                                    userInfo: ["source": work.source])
+                default: break
+                }
+            }
             if case .number(let value) = next.first(where: { $0.type == "rating" })?.value { rating = NSDecimalNumber(decimal:value).doubleValue }
         } catch SourceFailure.Unsupported { self.error = "本站未提供原站互动" }
         catch SourceFailure.LoginRequired {
@@ -317,6 +449,9 @@ import SwiftUI
         .sheet(isPresented: $login) {
             SiteSettingsPage(session: session, library: library, site: site, locale: locale,
                              tr: tr, signedIn: { login = false })
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .parkSiteFavoriteChanged)) { event in
+            if event.userInfo?["source"] as? String == site.key { request() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .parkSiteAccountChanged)) { event in
             guard event.object as? String == site.key else { return }
