@@ -27,7 +27,7 @@ Park.register({
   },
   key: 'jm',
   name: '禁漫天堂',
-  version: '0.0.18', minAppVersion: '0.9.2',
+  version: '0.0.19', minAppVersion: '0.9.2',
   type: 'comic',
   category: 'doujin',
   color: '#F7841E',
@@ -47,6 +47,44 @@ Park.register({
   idExample: 'JM350234',
   imageHeaders: {
     Referer: 'https://18comic.vip/',
+  },
+
+  account: {
+    type: 'password',
+    title: '登录',
+    hint: '登录后可使用原站收藏',
+    required: false,
+    fields: [
+      { key: 'username', label: '账号' },
+      { key: 'password', label: '密码', secret: true },
+    ],
+    async login(values) {
+      const username = String(values.username || '').trim();
+      const password = String(values.password || '');
+      if (!username || !password) throw Park.error('LOGIN_REQUIRED', '需要登录');
+      if (!this.config.apiDomain || this.config.apiDomain === 'auto') await this.ensureRoute();
+      const host = this.routes[this.domainOrder()[0]];
+      // 只向选中的线路提交一次表单。会话由分区 Cookie 管理，插件只记住登录主机。
+      const user = await this.requestApi(host, '/login', undefined, { username, password });
+      if (!/^[1-9]\d*$/.test(String(user?.uid))) throw Park.error('LOGIN_REQUIRED', '需要登录');
+      this.store.set('loginHost', host);
+      await this.store.flush();
+      return { name: username };
+    },
+    async logout() {
+      const host = this.loginHost();
+      if (host) await this.cookies.clear('https://' + host);
+      this.store.set('loginHost', null);
+      await this.store.flush();
+    },
+    async status() {
+      return { loggedIn: !!this.loginHost() };
+    },
+  },
+
+  loginHost() {
+    const host = this.store.get('loginHost');
+    return this.apiHosts.includes(host) ? host : null;
   },
 
   settings: [
@@ -404,7 +442,10 @@ Park.register({
     const ts = Math.floor(Date.now() / 1000);
     const headers = this.headers(ts);
     headers.token = await Park.crypto.md5Hex(`${ts}${this.TOKEN_SECRET}`);
-    const res = await this.http.request({ url: `https://${domain}${path}`, method: form ? 'POST' : 'GET', params, form, headers, timeout: 8000, mode: 'native' });
+    const res = await this.http.request({
+      url: `https://${domain}${path}`, method: form ? 'POST' : 'GET', params, form, headers,
+      followRedirects: !form, timeout: 8000, mode: 'native',
+    });
     // 网关和登录错误可能返回 HTML，先读取状态，不能让 JSON 解析失败覆盖原因。
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', '需要登录', { status: 401 });
     if (!res.ok) {
@@ -414,6 +455,12 @@ Park.register({
       });
     }
     const json = res.json();
+    if (path === '/login' && json.code !== undefined && Number(json.code) !== 200) {
+      throw Park.error('LOGIN_REQUIRED', '需要登录');
+    }
+    if (path === '/favorite' && Number(json.code) === 401) {
+      throw Park.error('LOGIN_REQUIRED', '需要登录', { status: 401 });
+    }
     if (json.code === 401) throw Park.error('HTTP', '禁漫线路 {value0} 异常（HTTP {value1}）', {
       params: { value0: domain, value1: '401' },
     });
@@ -518,6 +565,50 @@ Park.register({
     return { items, page, totalPages, total, hasNext: totalPages ? page < totalPages : items.length >= 80 };
   },
 
+  async favoriteListing(params) {
+    // 自动选线可能随网络变化，收藏请求必须沿用登录时的主机。
+    const host = this.loginHost();
+    if (!host) throw Park.error('LOGIN_REQUIRED', '需要登录');
+    try {
+      return await this.requestApi(host, '/favorite', params);
+    } catch (error) {
+      if (error.code === 'LOGIN_REQUIRED' && this.loginHost() === host) {
+        this.store.set('loginHost', null);
+        await this.store.flush();
+      }
+      throw error;
+    }
+  },
+
+  async favoriteFolders() {
+    const data = await this.favoriteListing();
+    if (!Array.isArray(data?.folder_list)) throw Park.error('PARSE', '站点返回了无效结果');
+    const folders = new Map();
+    for (const entry of data.folder_list) {
+      const id = String(entry?.FID);
+      if (id === '0') continue; // 全部收藏由客户端提供。
+      if (!/^[1-9]\d*$/.test(id) || typeof entry?.name !== 'string' || !entry.name.trim()) {
+        throw Park.error('PARSE', '站点返回了无效结果');
+      }
+      folders.set(id, entry.name);
+    }
+    return Array.from(folders, ([id, name]) => ({ id, name }));
+  },
+
+  async favorites({ folder, page = 1 } = {}) {
+    if (!Number.isSafeInteger(page) || page < 1 || (folder != null && !/^\d+$/.test(folder))) {
+      throw Park.error('CONFIG', '原站互动数据无效');
+    }
+    const data = await this.favoriteListing({ folder_id: folder ?? '0', page, o: 'mr' });
+    if (!Array.isArray(data?.list) || !/^\d+$/.test(String(data.total)) ||
+        data.list.some(row => !/^[1-9]\d*$/.test(String(row?.id)))) {
+      throw Park.error('PARSE', '站点返回了无效结果');
+    }
+    // 收藏每页 20 条，与分类和搜索的 80 条不同。
+    const total = Number(data.total);
+    const totalPages = Math.ceil(total / 20);
+    return { items: data.list.map(row => this.toItem(row)), page, total, totalPages, hasNext: page < totalPages };
+  },
 
   pickedTags(options) {
     const picked = [];
