@@ -74,9 +74,42 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
     }
     try service.setAppVersion(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0")
     try service.loadBundledPlugins(index: index, assets: self, request: request)
+    #if os(iOS)
+    // Personal build 97 only. Normal seeding skips previously installed plugins.
+    try? upgradeFavoritesPlugins(service, request: request)
+    #endif
     active = (directory, proxy, service)
     return service
   }
+
+  #if os(iOS)
+  private func upgradeFavoritesPlugins(_ service: SourceService, request: Request) throws {
+    let registry = try service.pluginRegistry(request: request)
+    guard let object = try JSONSerialization.jsonObject(with: Data(registry.utf8)) as? [String: Any],
+          let sites = object["sources"] as? [[String: Any]],
+          let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    else { return }
+    let targets = ["jm": "0.0.19", "pica": "0.0.17"]
+    for site in sites {
+      guard let key = site["key"] as? String, let target = targets[key],
+            let origin = site["origin"] as? String, ["builtin", "official"].contains(origin),
+            let version = site["version"] as? String,
+            version.compare(target, options: .numeric) == .orderedAscending,
+            let bytes = asset(name: key + ".js") else { continue }
+      do {
+        // Reuse the built-in restore transaction. It verifies the existing record,
+        // preserves private state, and keeps the old plugin if installation fails.
+        let expected = try JSONSerialization.data(withJSONObject: site)
+        let offer = try service.previewInstalledPlugin(expected: String(decoding: expected, as: UTF8.self),
+          action: "restore", bundled: bytes, app: app, request: request)
+        try service.confirmPlugin(offer: offer, browser: SiteCookieRecovery(), request: request)
+      } catch {
+        // A failed upgrade must not prevent other sites from opening. Retry at next launch.
+        continue
+      }
+    }
+  }
+  #endif
 }
 
 public struct InstalledSite: Identifiable, Sendable {

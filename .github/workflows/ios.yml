@@ -1,7 +1,7 @@
 name: Apple builds
 on:
   push:
-    branches: [build/ios-full-0174]
+    branches: [build/ios-favorites-0174]
   pull_request:
     paths:
       - 'clients/apple/**'
@@ -27,7 +27,7 @@ jobs:
       matrix: '{"include":[{"platform":"apple","os":"macos-15","arch":"universal"}]}'
 
   iphone:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/build/ios-full-0174'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/build/ios-favorites-0174'
     uses: ./.github/workflows/build.yml
     with:
       matrix: '{"include":[{"platform":"apple","os":"macos-15-intel","arch":"ios-arm64"}]}'
