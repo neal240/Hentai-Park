@@ -332,57 +332,7 @@ private extension Notification.Name {
     }
 }
 
-@MainActor struct SiteFavoritesEntry: View {
-    let session: ProgressSession
-    let library: SourceLibrary
-    let locale: String
-    let incognito: Bool
-    let tr: (String) -> String
-    @State private var sites: [InstalledSite] = []
-    @State private var selected: InstalledSite?
-    @State private var revision = 0
-    @State private var failed = false
-    @State private var loaded = false
-
-    var body: some View {
-        Group {
-            if failed {
-                Button(tr("站点加载失败，请重试")) { revision += 1 }
-            } else if !loaded {
-                ProgressView()
-            } else if !sites.isEmpty {
-                Menu(tr("站点收藏")) {
-                    ForEach(sites) { site in
-                        Button(site.name ?? site.key) { selected = site }
-                    }
-                }
-            } else { EmptyView() }
-        }
-        .sheet(item: $selected) { site in
-            SiteFavoritesSheet(session: session, library: library, site: site,
-                               locale: locale, incognito: incognito, tr: tr)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .parkHomeSiteVisibilityChanged)) { _ in
-            selected = nil
-            revision += 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .parkSiteOrderChanged)) { _ in
-            selected = nil
-            revision += 1
-        }
-        .task(id: revision) {
-            do {
-                let result = try await session.installedSites(library)
-                try Task.checkCancellation()
-                sites = result.filter { $0.favorites && $0.detail }
-                failed = false
-                loaded = true
-            } catch { if !Task.isCancelled { failed = true } }
-        }
-    }
-}
-
-@MainActor private struct SiteFavoritesSheet: View {
+@MainActor struct SiteFavoritesShelf: View {
     @StateObject private var prompt = SitePrompt()
     let session: ProgressSession
     let library: SourceLibrary
@@ -390,7 +340,10 @@ private extension Notification.Name {
     let locale: String
     let incognito: Bool
     let tr: (String) -> String
-    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var options: ShelfOptions
+    @ObservedObject var origin: ShelfSources
+    let width: CGFloat
+    @State private var refreshFolders = true
     @State private var folders: [ProgressSession.SiteFolder] = []
     @State private var folder: String?
     @State private var items: [SiteWork] = []
@@ -405,43 +358,41 @@ private extension Notification.Name {
     @State private var login = false
     @StateObject private var translationPage = TranslationPage()
 
+    private var visible: [SiteWork] {
+        let term = origin.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return items }
+        return items.filter {
+            $0.title.localizedCaseInsensitiveContains(term) ||
+                $0.subtitle?.localizedCaseInsensitiveContains(term) == true
+        }
+    }
+
     var body: some View {
-        VStack {
-            HStack {
-                Button(tr("返回")) { dismiss() }
-                Text(site.name ?? site.key).font(.headline)
-                Spacer()
-                Button { request() } label: { Label(tr("刷新"), systemImage: "arrow.clockwise") }
-                    .disabled(loading)
-            }.padding(.horizontal)
-            List {
-                Picker(tr("站点收藏"), selection: $folder) {
-                    Text(tr("全部收藏")).tag(String?.none)
-                    ForEach(folders) { Text($0.name).tag(Optional($0.id)) }
-                }.pickerStyle(.menu).disabled(folders.isEmpty)
-                ForEach(items) { item in
-                    Button { selected = item } label: {
-                        RemoteText(original: item.title, dictionary: nil, session: session, library: library,
-                                   locale: locale, page: translationPage)
+        VStack(alignment: .leading, spacing: ParkGap.s) {
+            if site.favoriteFolders {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: ParkGap.s) {
+                        ParkFilterPill(label: tr("全部收藏"), selected: folder == nil) {
+                            chooseFolder(nil)
+                        }
+                        ForEach(folders) { entry in
+                            ParkFilterPill(label: entry.name, selected: folder == entry.id) {
+                                chooseFolder(entry.id)
+                            }
+                        }
                     }
+                    .padding(.horizontal, ParkGap.page)
                 }
-                if loading {
-                    ProgressView()
-                } else if let error {
-                    Text(tr(error))
-                    if error == "登录后可使用原站收藏" {
-                        Button(tr("去登录")) { login = true }
-                    }
-                    Button(tr("重试")) { request(append: append) }
-                } else if next {
-                    Button(tr("加载更多")) { request(append: true) }
-                } else if items.isEmpty { Text(tr("暂无内容")) }
             }
+            ScrollView {
+                let matches = visible
+                results(matches)
+                footer(empty: matches.isEmpty)
+            }
+            .id(folder)
         }
-        .onChange(of: folder) { _ in
-            clearPage()
-            request()
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: origin.refresh) { _ in request() }
         .sheet(item: $selected) { work in
             SiteDetails(session: session, library: library, site: site, workId: work.id, preview: work,
                         locale: locale, incognito: incognito, tr: tr, close: { selected = nil })
@@ -461,8 +412,73 @@ private extension Notification.Name {
             clearPage()
             request()
         }
-        .task(id: revision) { await load() }
+        .task(id: revision) { if loading { await load() } }
         .siteConfirmation(prompt, tr: tr)
+    }
+
+    @ViewBuilder private func results(_ matches: [SiteWork]) -> some View {
+        if !matches.isEmpty {
+            ShelfLayout(options: options, containerWidth: width) {
+                ForEach(matches) { item in
+                    Button { selected = item } label: {
+                        preview(item)
+                        .padding(.vertical, options.grid ? 0 : ParkGap.s)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if !options.grid { Divider() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func preview(_ item: SiteWork) -> some View {
+        let cover = ParkCoverImage(session: session, source: site.key, address: item.cover ?? "",
+            aspect: ParkAspect.portrait, placeholder: "book", coverBlurred: item.coverBlurred == true,
+            maxDecodeSize: 360)
+        let meta = ParkWorkMetadata.items(for: item, mediaType: item.mediaKind ?? site.mediaType, tr: tr)
+        let caption = VStack(alignment: .leading, spacing: 4) {
+            RemoteText(original: item.title, dictionary: nil, session: session, library: library,
+                       locale: locale, page: translationPage)
+                .font(.system(options.grid ? .subheadline : .body, design: .serif).weight(.medium))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: options.grid ? 36 : 0, alignment: .topLeading)
+            if !meta.isEmpty {
+                Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }.multilineTextAlignment(.leading)
+        if options.grid {
+            VStack(alignment: .leading, spacing: 6) { cover; caption }
+        } else {
+            HStack(spacing: ParkGap.m) { cover.frame(width: 46, height: 64); caption }
+        }
+    }
+
+    private func footer(empty: Bool) -> some View {
+        VStack(spacing: ParkGap.m) {
+            if loading {
+                ProgressView()
+            } else if let error {
+                Text(tr(error))
+                if error == "登录后可使用原站收藏" {
+                    Button(tr("去登录")) { login = true }
+                }
+                Button(tr("重试")) { request(append: append) }
+            } else {
+                if empty {
+                    ParkEmptyState(icon: "heart", title: tr(items.isEmpty ? "暂无内容" : "没有符合条件的作品"))
+                }
+                if next { Button(tr("加载更多")) { request(append: true) } }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, ParkGap.l)
+    }
+
+    private func chooseFolder(_ id: String?) {
+        guard folder != id else { return }
+        folder = id
+        clearPage()
+        request(refreshFolders: false)
     }
 
     private func clearPage() {
@@ -472,7 +488,8 @@ private extension Notification.Name {
         cursor = nil
     }
 
-    private func request(append: Bool = false) {
+    private func request(append: Bool = false, refreshFolders: Bool = true) {
+        self.refreshFolders = refreshFolders
         self.append = append
         loading = true
         error = nil
@@ -483,16 +500,16 @@ private extension Notification.Name {
         let epoch = revision
         let number = append ? page + 1 : 1
         let current = folder
-        defer { if epoch == revision { loading = false } }
+        defer { if epoch == revision && !Task.isCancelled { loading = false } }
         do {
-            if !append {
+            if !append && refreshFolders && site.favoriteFolders {
                 let result = try await prompt.perform {
                     try await session.siteFavoriteFolders(library, site: site, confirmation: $0)
                 }
                 guard epoch == revision, !Task.isCancelled else { return }
                 folders = result
                 if let current, !result.contains(where: { $0.id == current }) {
-                    folder = nil
+                    chooseFolder(nil)
                     return
                 }
             }
@@ -511,8 +528,13 @@ private extension Notification.Name {
             page = number
         } catch {
             guard epoch == revision, !Task.isCancelled else { return }
-            if case SourceFailure.LoginRequired = error { self.error = "登录后可使用原站收藏" }
-            else { self.error = "站点加载失败，请重试" }
+            if case SourceFailure.LoginRequired = error {
+                clearPage()
+                folders = []
+                folder = nil
+                append = false
+                self.error = "登录后可使用原站收藏"
+            } else { self.error = "站点加载失败，请重试" }
         }
     }
 }
