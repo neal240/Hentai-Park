@@ -75,7 +75,7 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
     try service.setAppVersion(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0")
     try service.loadBundledPlugins(index: index, assets: self, request: request)
     #if os(iOS)
-    // Personal build 98 only. Normal seeding skips previously installed plugins.
+    // Personal test builds only. Normal seeding skips previously installed plugins.
     try? upgradeFavoritesPlugins(service, request: request)
     #endif
     active = (directory, proxy, service)
