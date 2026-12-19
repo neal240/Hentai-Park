@@ -75,7 +75,7 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
     try service.setAppVersion(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0")
     try service.loadBundledPlugins(index: index, assets: self, request: request)
     #if os(iOS)
-    // Personal build 97 only. Normal seeding skips previously installed plugins.
+    // Personal build 98 only. Normal seeding skips previously installed plugins.
     try? upgradeFavoritesPlugins(service, request: request)
     #endif
     active = (directory, proxy, service)
@@ -89,7 +89,7 @@ public final class SourceLibrary: BundledScripts, @unchecked Sendable {
           let sites = object["sources"] as? [[String: Any]],
           let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     else { return }
-    let targets = ["jm": "0.0.19", "pica": "0.0.17"]
+    let targets = ["jm": "0.0.20", "pica": "0.0.17"]
     for site in sites {
       guard let key = site["key"] as? String, let target = targets[key],
             let origin = site["origin"] as? String, ["builtin", "official"].contains(origin),
